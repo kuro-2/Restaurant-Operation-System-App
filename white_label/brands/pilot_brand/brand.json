@@ -4,10 +4,10 @@
   "name": "Pip's",
   "tagline": "Hot food, happy bag.",
   "bundle_ids": {
-    "customer_ios": "com.pips.order",
-    "customer_android": "com.pips.order",
-    "operator_ios": "com.pips.restaurant",
-    "operator_android": "com.pips.restaurant"
+    "customer_ios": "com.pips.customerMobile",
+    "customer_android": "com.pips.customer_mobile",
+    "operator_ios": "com.pips.operatorMobile",
+    "operator_android": "com.pips.operator_mobile"
   },
   "domains": { "web": "order.pips.test", "deep_link_host": "order.pips.test" },
   "supabase": {

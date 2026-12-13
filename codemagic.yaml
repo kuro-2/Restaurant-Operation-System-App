@@ -1,0 +1,81 @@
+# Codemagic CI: builds the iOS apps on a cloud Mac (no local Xcode needed) and ships them to TestFlight,
+# plus Android APKs. See TESTING.md → "iPhone option B" for one-time setup.
+#
+# Needs (in Codemagic → Team settings):
+#   - An App Store Connect API key integration named "pips_asc"
+#   - Apps created in App Store Connect with bundle ids com.pips.customerMobile and com.pips.operatorMobile
+workflows:
+  customer-ios-testflight:
+    name: Customer app → TestFlight
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    integrations:
+      app_store_connect: pips_asc
+    environment:
+      flutter: stable
+      xcode: latest
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: com.pips.customerMobile
+    scripts:
+      - name: Workspace packages
+        script: flutter pub get
+      - name: Signing
+        script: xcode-project use-profiles
+      - name: Build IPA
+        working_directory: apps/customer_mobile
+        script: flutter build ipa --release --build-number=$BUILD_NUMBER --export-options-plist=/Users/builder/export_options.plist
+    artifacts:
+      - apps/customer_mobile/build/ios/ipa/*.ipa
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: true
+
+  operator-ios-testflight:
+    name: Restaurant app → TestFlight
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    integrations:
+      app_store_connect: pips_asc
+    environment:
+      flutter: stable
+      xcode: latest
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: com.pips.operatorMobile
+    scripts:
+      - name: Workspace packages
+        script: flutter pub get
+      - name: Signing
+        script: xcode-project use-profiles
+      - name: Build IPA
+        working_directory: apps/operator_mobile
+        script: flutter build ipa --release --build-number=$BUILD_NUMBER --export-options-plist=/Users/builder/export_options.plist
+    artifacts:
+      - apps/operator_mobile/build/ios/ipa/*.ipa
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: true
+
+  android-apks:
+    name: Android APKs (both apps)
+    instance_type: linux_x2
+    environment:
+      flutter: stable
+    scripts:
+      - flutter pub get
+      - name: Analyze + test
+        script: |
+          dart analyze packages apps
+          (cd packages/toast_modifier_engine && dart test)
+          (cd packages/payment_port && dart test)
+          (cd packages/design_tokens_kit && flutter test)
+          (cd packages/api_contracts && flutter test)
+          (cd apps/customer_mobile && flutter test)
+          (cd apps/operator_mobile && flutter test)
+      - (cd apps/customer_mobile && flutter build apk --release)
+      - (cd apps/operator_mobile && flutter build apk --release)
+    artifacts:
+      - apps/*/build/app/outputs/flutter-apk/app-release.apk

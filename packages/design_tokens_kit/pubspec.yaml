@@ -1,0 +1,19 @@
+name: design_tokens_kit
+description: Pip's design system for Flutter — DTCG tokens as a ThemeExtension, runtime brand overrides, WCAG 2.2 contrast auditor, Pip mascot, food art and diet marks.
+version: 0.1.0
+publish_to: none
+resolution: workspace
+environment:
+  sdk: ^3.14.0
+  flutter: ">=3.47.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.13.0
+  flutter_svg: ^2.2.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0

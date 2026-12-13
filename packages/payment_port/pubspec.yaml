@@ -1,0 +1,9 @@
+name: payment_port
+description: PaymentGatewayPort (hexagonal port) and MockPaymentAdapter. A real PSP adapter (Stripe/Adyen) implements the same port.
+version: 0.1.0
+publish_to: none
+resolution: workspace
+environment:
+  sdk: ^3.14.0
+dev_dependencies:
+  test: ^1.25.0

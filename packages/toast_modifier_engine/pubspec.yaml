@@ -1,0 +1,9 @@
+name: toast_modifier_engine
+description: Pure-Dart Toast modifier pricing and validation engine. Mirrors app.eval_selections on the server so the customize sheet shows the exact price the server will charge.
+version: 0.1.0
+publish_to: none
+resolution: workspace
+environment:
+  sdk: ^3.14.0
+dev_dependencies:
+  test: ^1.25.0

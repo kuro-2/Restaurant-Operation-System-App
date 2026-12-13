@@ -1,0 +1,36 @@
+name: qsr_platform_workspace
+description: QSR platform monorepo (pub workspace; Melos scripts below).
+publish_to: none
+environment:
+  sdk: ^3.14.0
+
+workspace:
+  - packages/design_tokens_kit
+  - packages/toast_modifier_engine
+  - packages/payment_port
+  - packages/api_contracts
+  - apps/customer_mobile
+  - apps/operator_mobile
+
+dev_dependencies:
+  melos: ^7.0.0
+
+melos:
+  name: qsr_platform
+  scripts:
+    analyze:
+      run: dart analyze --fatal-infos .
+    test:packages:
+      run: flutter test
+      exec:
+        concurrency: 1
+      packageFilters:
+        dirExists: test
+    build:apk:
+      run: |
+        (cd apps/customer_mobile && flutter build apk --release) &&
+        (cd apps/operator_mobile && flutter build apk --release)
+    build:web:
+      run: |
+        (cd apps/customer_mobile && flutter build web --release) &&
+        (cd apps/operator_mobile && flutter build web --release --base-href /restaurant/)
