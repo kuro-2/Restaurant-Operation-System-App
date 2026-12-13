@@ -114,7 +114,7 @@ class _OrderView extends ConsumerWidget {
         Padding(
           padding: const EdgeInsets.only(bottom: 8),
           child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Container(width: 44, height: 44, decoration: BoxDecoration(color: t.blush, borderRadius: BorderRadius.circular(t.radiusMd)), child: FoodArt(i['art_key'] as String?, size: 36)),
+            Container(width: 44, height: 44, decoration: BoxDecoration(color: t.blush, borderRadius: BorderRadius.circular(t.radiusMd)), child: MenuImage(url: ref.watch(bootProvider).value?.item(i['catalog_item_id'] as String? ?? '')?.imageUrl, artKey: i['art_key'] as String?, size: 44, artSize: 36, radius: t.radiusMd)),
             const SizedBox(width: 10),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

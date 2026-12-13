@@ -325,8 +325,9 @@ class ItemCard extends ConsumerWidget {
     final t = context.qsr;
     final tt = Theme.of(context).textTheme;
     final muted = item.soldOut;
-    return Opacity(
-      opacity: muted ? .55 : 1,
+    // A sold-out card is dimmed with a light veil painted on top (cheaper than Opacity, which repaints the card offscreen).
+    return Container(
+      foregroundDecoration: muted ? BoxDecoration(color: t.ground.withValues(alpha: .45), borderRadius: BorderRadius.circular(t.radiusLg)) : null,
       child: QsrCard(
         padding: const EdgeInsets.all(12),
         onTap: muted ? null : () => showItemSheet(context, item),
@@ -337,7 +338,7 @@ class ItemCard extends ConsumerWidget {
             height: 92,
             decoration: BoxDecoration(color: t.blush, borderRadius: BorderRadius.circular(t.radiusMd)),
             alignment: Alignment.center,
-            child: FoodArt(item.artKey, size: 80),
+            child: MenuImage(url: item.imageUrl, artKey: item.artKey, size: 92, artSize: 80, radius: t.radiusMd),
           ),
           const SizedBox(width: 12),
           Expanded(

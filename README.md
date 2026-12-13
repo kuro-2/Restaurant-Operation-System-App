@@ -14,12 +14,14 @@ A quick-service restaurant platform built from the *QSR Platform Master Implemen
 - **Pip's Restaurant** (`apps/operator_mobile`) is the crew/manager/HQ app. Features:
   - Realtime kitchen board (New → Cooking → Ready) and a POS rescue queue.
   - Rush controls: pause, busy +15/30/60, and slot capacity.
-  - Stock and 86, price overrides and POS mapping.
+  - Menu setup, one method per brand: **from the POS through a menu API**, or **built by hand** with photos, descriptions, allergens and options. See [docs/MENU_SETUP.md](docs/MENU_SETUP.md).
+  - Stock and 86, store prices, and POS mapping.
   - Offers with HQ approval and loyalty rules.
   - Refunds with role limits (card and Toast refunds run together), guest issues and member points.
   - Sales & settlement reports (totals, breakdowns, best sellers, period close-out with royalty and ad fund).
+  - Team invites with one-time codes, opening hours, and light/dark mode.
   - POS health, a brand theme studio with a WCAG 2.2 AA gate, and a training store.
-- **Backend: Supabase.** It has 51 tables, all with forced row-level security and per-brand isolation. Business logic is written as Postgres RPCs; the plan's API layer is implemented as `SECURITY DEFINER` functions. Realtime is enabled. There are Edge Functions for the Toast webhook and loyalty.
+- **Backend: Supabase.** It has 53 tables, all with forced row-level security and per-brand isolation. Business logic is written as Postgres RPCs; the plan's API layer is implemented as `SECURITY DEFINER` functions. Realtime is enabled. There are Edge Functions for the Toast webhook and loyalty.
 
 **→ To try it on your phones, read [TESTING.md](TESTING.md).**
 
@@ -33,11 +35,12 @@ packages/toast_modifier_engine  modifier validation/pricing (mirrors SQL app.eva
 packages/payment_port     PaymentGatewayPort + MockPaymentAdapter
 packages/api_contracts    typed Supabase client used by both apps
 supabase/migrations       schema, RLS, engines, customer + operator RPCs     supabase/seed.sql  demo data
-supabase/tests            54 SQL functional + security checks (rolled back)
+supabase/tests            81 SQL functional + security checks (rolled back)
 supabase/functions        toast-webhook, toast-loyalty (Deno) + HMAC verifier tests
 services/core_api         Toast token cache + modifier-graph rules (TypeScript, node:test)
 services/realtime_edge    optional Go webhook ingress
 white_label/brands/pilot_brand  brand config, deep-link files, store listing
+docs/MENU_SETUP.md        how restaurants add their menu (manual or API)
 design_system/            the approved design system (read-only)
 tools/dev_server          tiny static server to open the web builds from a phone on Wi-Fi
 packages/design_tokens_kit/tool/render_app_icons_test.dart  regenerates both apps' icons + splash from the Pip SVG

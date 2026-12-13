@@ -5,8 +5,10 @@ import 'package:material_ui/material_ui.dart';
 
 import '../state.dart';
 import '../widgets.dart';
+import 'menu_setup.dart';
 import 'orders.dart';
 import 'reports.dart';
+import 'team.dart';
 
 class MoreTab extends ConsumerWidget {
   const MoreTab({super.key});
@@ -26,7 +28,7 @@ class MoreTab extends ConsumerWidget {
         ),
         const Divider(),
         if (ctx.atLeast('KITCHEN_STAFF'))
-          ListTile(leading: const Icon(Icons.point_of_sale), title: const Text('Toast POS'), subtitle: const Text('Connection, item mapping, menu sync, failures'), onTap: () => open(const PosScreen())),
+          ListTile(leading: const Icon(Icons.point_of_sale), title: const Text('POS connection'), subtitle: const Text('Connection, item mapping, failures'), onTap: () => open(const PosScreen())),
         if (ctx.atLeast('SHIFT_LEAD'))
           ListTile(leading: const Icon(Icons.storefront_outlined), title: const Text('Store settings & team'), onTap: () => open(const StoreSettingsScreen())),
         if (ctx.isHq)
@@ -37,6 +39,26 @@ class MoreTab extends ConsumerWidget {
           ListTile(leading: const Icon(Icons.card_giftcard), title: const Text('Sell a gift card'), onTap: () => _giftCard(context, ref)),
         if (count > 1)
           ListTile(leading: const Icon(Icons.swap_horiz), title: const Text('Switch store'), onTap: () => ref.read(selectedStoreIdProvider.notifier).clear()),
+        const Divider(),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('Appearance', style: Theme.of(context).textTheme.titleSmall),
+            const SizedBox(height: 8),
+            SegmentedButton<ThemeMode>(
+              segments: const [
+                ButtonSegment(value: ThemeMode.system, label: Text('Auto'), icon: Icon(Icons.brightness_auto)),
+                ButtonSegment(value: ThemeMode.light, label: Text('Light'), icon: Icon(Icons.light_mode)),
+                ButtonSegment(value: ThemeMode.dark, label: Text('Dark'), icon: Icon(Icons.dark_mode)),
+              ],
+              selected: {ref.watch(themeModeProvider)},
+              onSelectionChanged: (v) => ref.read(themeModeProvider.notifier).set(v.first),
+            ),
+            const SizedBox(height: 4),
+            Text('Auto follows this device\'s setting. Saved on this device only.', style: Theme.of(context).textTheme.bodySmall),
+          ]),
+        ),
+        const Divider(),
         ListTile(
           leading: const Icon(Icons.logout),
           title: const Text('Sign out'),
@@ -87,8 +109,18 @@ class PosScreen extends ConsumerWidget {
     final tt = Theme.of(context).textTheme;
     final t = context.qsr;
     return Scaffold(
-      appBar: AppBar(title: const Text('Toast POS'), actions: [IconButton(tooltip: 'Refresh', onPressed: () => ref.invalidate(posProvider), icon: const Icon(Icons.refresh))]),
-      body: asyncBody(ref.watch(posProvider), (p) {
+      appBar: AppBar(title: const Text('POS connection'), actions: [IconButton(tooltip: 'Refresh', onPressed: () => ref.invalidate(posProvider), icon: const Icon(Icons.refresh))]),
+      body: ref.watch(menuProvider).value?['menu_source'] == 'MANUAL'
+          ? ListView(padding: const EdgeInsets.all(16), children: [
+              QsrEmptyState(
+                title: 'No POS in use',
+                message: 'This restaurant uses the manual menu, so online orders go straight to the kitchen board in this app. '
+                    'If you have a POS, switch to the API method in Menu setup.',
+                action: ctx.atLeast('SHIFT_LEAD') ? 'Menu setup' : null,
+                onAction: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const MenuSetupScreen())),
+              ),
+            ])
+          : asyncBody(ref.watch(posProvider), (p) {
         final pi = asJson(p['integration']);
         final ok = p['heartbeat_ok'] == true;
         final manager = ctx.atLeast('STORE_MANAGER');
@@ -136,8 +168,8 @@ class PosScreen extends ConsumerWidget {
             const SizedBox(height: 8),
             FilledButton.tonalIcon(
               icon: const Icon(Icons.sync),
-              label: const Text('Sync menu from POS now'),
-              onPressed: () => act(context, () => api.runMenuSync(ctx.storeId), done: 'Menu sync finished.').then((_) => ref.invalidate(posProvider)),
+              label: const Text('Check item mapping now'),
+              onPressed: () => act(context, () => api.runMenuSync(ctx.storeId), done: 'Check finished.').then((_) => ref.invalidate(posProvider)),
             ),
           ],
           if (p['last_sync'] case final Map<String, dynamic> s)
@@ -155,7 +187,7 @@ class PosScreen extends ConsumerWidget {
             ),
           const SizedBox(height: 16),
           QsrSectionTitle('Items missing a POS code (${asJsonList(p['unmapped']).length})'),
-          Text('These fail handoff until mapped. Set the code in Menu → item.', style: tt.bodySmall),
+          Text('These fail POS handoff until your POS sends them with an item code. Re-send the menu from your POS (Menu setup → API).', style: tt.bodySmall),
           for (final i in asJsonList(p['unmapped'])) ListTile(contentPadding: EdgeInsets.zero, dense: true, leading: FoodArt(i['art_key'] as String?, size: 32), title: Text(i['name'] as String), trailing: const QsrBadge('Unmapped', tone: QsrTone.chili)),
           const SizedBox(height: 8),
           ExpansionTile(
@@ -197,8 +229,13 @@ class StoreSettingsScreen extends ConsumerWidget {
             if (s['is_training_mode'] == true) const QsrBadge('Training mode', tone: QsrTone.gold),
           ]),
           const SizedBox(height: 16),
-          QsrSectionTitle('Hours'),
-          for (final h in asJsonList(a['hours'])) Text('${days[asInt(h['day']) % 7]}  ${h['opens']} – ${h['closes']}', style: tt.bodyMedium),
+          QsrSectionTitle('Opening hours',
+              action: ref.read(storeContextProvider)!.atLeast('STORE_MANAGER') ? 'Edit' : null,
+              onAction: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => HoursEditor(hours: asJsonList(a['hours']))))),
+          if (asJsonList(a['hours']).isEmpty) Text('No hours set: the store shows as closed.', style: tt.bodyMedium),
+          for (var d = 0; d < 7; d++)
+            Text('${days[d]}  ${asJsonList(a['hours']).where((h) => asInt(h['day']) == d).map((h) => '${(h['opens'] as String).substring(0, 5)} – ${(h['closes'] as String).substring(0, 5)}').firstOrNull ?? 'closed'}',
+                style: tt.bodyMedium),
           const SizedBox(height: 16),
           QsrSectionTitle('Capacity'),
           Text(cap.isEmpty ? 'No limit set' : '${cap['max_orders_per_slot']} orders / ${cap['max_complexity_points_per_slot']} kitchen points per 15-min slot', style: tt.bodyMedium),
@@ -206,8 +243,7 @@ class StoreSettingsScreen extends ConsumerWidget {
           QsrSectionTitle('Feature flags'),
           for (final e in asJson(a['flags']).entries) Text('${e.key}: ${e.value == true ? 'on' : 'off'}', style: tt.bodyMedium),
           const SizedBox(height: 16),
-          QsrSectionTitle('Team'),
-          for (final m in asJsonList(a['team'])) ListTile(contentPadding: EdgeInsets.zero, dense: true, title: Text(m['name'] as String? ?? ''), subtitle: Text('${roleLabel(m['role'] as String)} · ${m['email'] ?? ''}')),
+          const TeamSection(),
         ]);
       }, retry: () => ref.invalidate(adminProvider)),
     );

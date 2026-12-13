@@ -88,7 +88,14 @@ class _ItemSheetState extends ConsumerState<ItemSheet> {
             alignment: Alignment.center,
             child: _added
                 ? const PipMascot(mood: PipMood.excited, size: 140)
-                : FoodArt(item.artKey, size: 150),
+                : MenuImage(
+                    url: item.imageUrl,
+                    artKey: item.artKey,
+                    width: MediaQuery.sizeOf(context).width.clamp(0, 720) - 32,
+                    height: 180,
+                    artSize: 150,
+                    radius: t.radiusLg,
+                  ),
           ),
           const SizedBox(height: 12),
           Semantics(header: true, child: Text(item.name, style: tt.headlineMedium)),

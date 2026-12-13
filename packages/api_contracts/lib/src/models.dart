@@ -60,6 +60,7 @@ class MenuItem {
     required this.allergens,
     required this.modifierGroupIds,
     this.tag,
+    this.imageUrl,
     this.isCombo = false,
     this.stockStatus = 'IN_STOCK',
     this.quantity,
@@ -78,6 +79,7 @@ class MenuItem {
         spice: asInt(j['spice']),
         allergens: asStrings(j['allergens']),
         tag: j['tag'] as String?,
+        imageUrl: (j['image_url'] as String?)?.trim().isEmpty ?? true ? null : (j['image_url'] as String).trim(),
         isCombo: j['is_combo'] == true,
         stockStatus: j['stock_status'] as String? ?? 'IN_STOCK',
         quantity: j['quantity'] == null ? null : asInt(j['quantity']),
@@ -89,6 +91,8 @@ class MenuItem {
   final int priceCents, calories, spice;
   final List<String> diet, allergens, modifierGroupIds;
   final String? tag;
+  /// The restaurant's photo (null = show the [artKey] drawing).
+  final String? imageUrl;
   final bool isCombo, isSecret;
   final String stockStatus;
   final int? quantity;

@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:api_contracts/api_contracts.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException, AuthException;
@@ -48,5 +50,16 @@ void main() {
   test('labels', () {
     expect(statusLabel('PREPARING'), 'Cooking');
     expect(modeLabel('DRIVE_THRU'), 'Drive-thru');
+  });
+
+  test('menu photos: type is read from the bytes, blank photo address means no photo', () {
+    expect(OperatorApi.imageTypeOf(Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0, 0, 0]))?.mime, 'image/jpeg');
+    expect(OperatorApi.imageTypeOf(Uint8List.fromList([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0]))?.ext, 'png');
+    expect(OperatorApi.imageTypeOf(Uint8List.fromList([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50, 0x56]))?.ext, 'webp');
+    expect(OperatorApi.imageTypeOf(Uint8List.fromList('GIF89a......'.codeUnits)), isNull);
+    final base = {'id': 'i', 'name': 'Tots', 'price_cents': 100};
+    expect(MenuItem.fromJson({...base, 'image_url': '  '}).imageUrl, isNull);
+    expect(MenuItem.fromJson({...base, 'image_url': 'https://x.test/a.jpg'}).imageUrl, 'https://x.test/a.jpg');
+    expect(MenuItem.fromJson(base).imageUrl, isNull);
   });
 }

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:api_contracts/api_contracts.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart' show ThemeMode;
 import 'package:shared_preferences/shared_preferences.dart';
 
 final prefsProvider = Provider<SharedPreferences>((ref) => throw UnimplementedError());
@@ -52,6 +53,23 @@ class StoreSelection extends Notifier<String?> {
 }
 
 final selectedStoreIdProvider = NotifierProvider<StoreSelection, String?>(StoreSelection.new);
+
+/// Light / dark / follow the device. Saved on this device.
+class ThemeModeSetting extends Notifier<ThemeMode> {
+  @override
+  ThemeMode build() => switch (ref.read(prefsProvider).getString('op.theme')) {
+        'light' => ThemeMode.light,
+        'dark' => ThemeMode.dark,
+        _ => ThemeMode.system,
+      };
+
+  void set(ThemeMode mode) {
+    state = mode;
+    ref.read(prefsProvider).setString('op.theme', mode.name);
+  }
+}
+
+final themeModeProvider = NotifierProvider<ThemeModeSetting, ThemeMode>(ThemeModeSetting.new);
 
 final storeContextProvider = Provider<StoreContext?>((ref) {
   final list = ref.watch(bootstrapProvider).value ?? const [];
@@ -119,7 +137,24 @@ final menuProvider = FutureProvider.autoDispose<Json>((ref) async {
   return ref.read(opApiProvider).menu(ctx.storeId);
 });
 
-final ticketsProvider = FutureProvider.autoDispose<Json>((ref) async {
+/// Menu method, categories, option groups, API keys and import history (shift lead and up).
+final menuSetupProvider = FutureProvider.autoDispose<Json>((ref) async {
+  final ctx = ref.watch(storeContextProvider)!;
+  return ref.read(opApiProvider).menuSetup(ctx.storeId);
+});
+
+final teamProvider = FutureProvider.autoDispose<Json>((ref) async {
+  final ctx = ref.watch(storeContextProvider)!;
+  return ref.read(opApiProvider).team(ctx.storeId);
+});
+
+/// Reloads everything that shows the menu after a change.
+void refreshMenu(WidgetRef ref) {
+  ref.invalidate(menuProvider);
+  ref.invalidate(menuSetupProvider);
+}
+
+final ticketsProvider =FutureProvider.autoDispose<Json>((ref) async {
   ref.watch(liveTickProvider);
   final ctx = ref.watch(storeContextProvider)!;
   return ref.read(opApiProvider).tickets(ctx.storeId);

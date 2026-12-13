@@ -94,7 +94,7 @@ class _MemberRewards extends ConsumerWidget {
               child: QsrCard(
                 padding: const EdgeInsets.all(12),
                 child: Row(children: [
-                  Container(width: 56, height: 56, decoration: BoxDecoration(color: t.blush, borderRadius: BorderRadius.circular(t.radiusMd)), child: FoodArt(r.artKey, size: 46)),
+                  Container(width: 56, height: 56, decoration: BoxDecoration(color: t.blush, borderRadius: BorderRadius.circular(t.radiusMd)), child: MenuImage(url: boot.item(r.itemId)?.imageUrl, artKey: r.artKey, size: 56, artSize: 46, radius: t.radiusMd)),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

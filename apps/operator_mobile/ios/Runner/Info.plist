@@ -6,6 +6,10 @@
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Choose a photo for a menu item.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Take a photo of a menu item.</string>
 	<key>CFBundleDisplayName</key>
 	<string>Pip's Restaurant</string>
 	<key>CFBundleExecutable</key>

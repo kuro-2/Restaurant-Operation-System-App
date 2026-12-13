@@ -297,5 +297,179 @@ end $$;
 reset role;
 select pg_temp.ok(true, 'manager cannot switch on an offer HQ has not approved');
 
+\echo '--- 13. menu setup: one method per restaurant, manual editor, menu API, photos'
+-- Burger Bros (demo) is on the manual menu; Pip's is on the POS API method.
+select pg_temp.as_user('a0000000-0000-4000-8000-000000000006');
+set local role authenticated;
+select public.op_menu_setup('c0000000-0000-4000-8000-000000000010') as bbsetup \gset
+select public.op_save_menu_category('c0000000-0000-4000-8000-000000000010', '{"name":"Sides"}') ->> 'id' as bbcat \gset
+select public.op_save_option_group('c0000000-0000-4000-8000-000000000010', '{"name":"Dip","min":0,"max":2,
+  "options":[{"name":"Ranch","price_cents":0,"is_default":true},{"name":"Chipotle mayo","price_cents":75}]}') ->> 'id' as bbgrp \gset
+select public.op_save_menu_item('c0000000-0000-4000-8000-000000000010', jsonb_build_object(
+  'category_id', :'bbcat', 'name', 'Loaded Tots', 'description', 'Crispy tater tots with cheddar, chives and smoky bacon bits.',
+  'price_cents', 649, 'calories', 540, 'allergens', jsonb_build_array('milk', 'tree nuts'), 'diet', '[]'::jsonb, 'spice', 1,
+  'prep', 2, 'tag', 'New', 'art', 'fries', 'option_groups', jsonb_build_array(:'bbgrp'))) as bbitem \gset
+do $$ begin
+  perform public.op_save_menu_item('c0000000-0000-4000-8000-000000000010', '{"name":"X","description":"short","price_cents":1}'::jsonb);
+  raise exception 'bad item accepted';
+exception when others then if sqlerrm not like 'Name must be%' then raise; end if; end $$;
+do $$ begin
+  perform public.op_save_menu_item('c0000000-0000-4000-8000-000000000010', '{"name":"Wings","description":"Ten crispy wings","price_cents":899,"diet":["ch","vg"]}'::jsonb);
+  raise exception 'vegan chicken accepted';
+exception when others then if sqlerrm not like '%can''t be vegetarian or vegan%' then raise; end if; end $$;
+do $$ begin
+  perform public.op_save_menu_item('c0000000-0000-4000-8000-000000000010', '{"name":"Wings","description":"Ten crispy wings","price_cents":899,"allergens":["glitter"]}'::jsonb);
+  raise exception 'unknown allergen accepted';
+exception when others then if sqlerrm not like 'Unknown allergen%' then raise; end if; end $$;
+do $$ begin
+  perform public.op_save_menu_item('c0000000-0000-4000-8000-000000000010', '{"name":"Wings","description":"Ten crispy wings","price_cents":899,
+    "image_url":"https://evil.example/x.jpg"}'::jsonb);
+  raise exception 'outside photo accepted';
+exception when others then if sqlerrm not like 'The photo must be uploaded%' then raise; end if; end $$;
+do $$ begin
+  perform public.op_remove_menu_category('c0000000-0000-4000-8000-000000000010', (select id from menu_groups where name = 'Sides'
+    and brand_id = 'b0000000-0000-4000-8000-000000000002'));
+  raise exception 'category with items removed';
+exception when others then if sqlerrm not like 'Move or remove%' then raise; end if; end $$;
+select app.can_edit_menu_folder('b0000000-0000-4000-8000-000000000002/abcdefgh12.jpg') as own_folder,
+       app.can_edit_menu_folder('b0000000-0000-4000-8000-000000000001/abcdefgh12.jpg') as other_folder,
+       app.can_edit_menu_folder('b0000000-0000-4000-8000-000000000002/../x.jpg') as bad_name \gset
+do $$ begin
+  perform public.op_save_menu_item('c0000000-0000-4000-8000-000000000001', '{"name":"Hack","description":"Not my restaurant","price_cents":1}'::jsonb);
+  raise exception 'other brand edited';
+exception when others then if sqlerrm not like 'FORBIDDEN%' then raise; end if; end $$;
+reset role;
+select pg_temp.ok((:'bbsetup')::jsonb ->> 'mode' = 'MANUAL' and ((:'bbsetup')::jsonb ->> 'can_edit')::boolean, 'Burger Bros owner sees the manual menu and can edit');
+select pg_temp.ok((:'bbitem')::jsonb ->> 'name' = 'Loaded Tots' and (:'bbitem')::jsonb -> 'allergens' @> '["Dairy","Tree nut"]'::jsonb,
+  'manual item saved; allergens stored in the customer filter''s spelling');
+select pg_temp.ok((select count(*) from catalog_item_modifier_groups where catalog_item_id = ((:'bbitem')::jsonb ->> 'id')::uuid) = 1, 'item linked to its option group');
+select pg_temp.ok(true, 'manual editor rejects bad names, vegan chicken, unknown allergens, outside photos, deleting a non-empty category');
+select pg_temp.ok(:'own_folder'::boolean and not :'other_folder'::boolean and not :'bad_name'::boolean, 'photo uploads only into the owner''s own brand folder');
+select pg_temp.ok(true, 'an owner cannot edit another restaurant''s menu');
+select pg_temp.as_anon('b0000000-0000-4000-8000-000000000002');
+set local role anon;
+select public.customer_boot('b0000000-0000-4000-8000-000000000002', 'c0000000-0000-4000-8000-000000000010') as bbboot \gset
+reset role;
+select pg_temp.ok(exists (select 1 from jsonb_array_elements((:'bbboot')::jsonb -> 'items') i where i ->> 'name' = 'Loaded Tots'
+  and i ->> 'description' like 'Crispy tater tots%' and (i -> 'modifier_group_ids') ? (:'bbgrp')), 'new manual item reaches the customer app with its options');
+
+-- store staff cannot change the menu or the method
+select pg_temp.as_user('a0000000-0000-4000-8000-000000000002');
+set local role authenticated;
+do $$ begin
+  perform public.op_set_menu_source('c0000000-0000-4000-8000-000000000001', 'MANUAL');
+  raise exception 'manager switched menu method';
+exception when others then if sqlerrm not like 'FORBIDDEN%' then raise; end if; end $$;
+reset role;
+select pg_temp.ok(true, 'only Brand HQ can switch between API and manual');
+
+-- Pip's uses the API: manual edits are refused, imports work
+select pg_temp.as_user('a0000000-0000-4000-8000-000000000001');
+set local role authenticated;
+do $$ begin
+  perform public.op_save_menu_category('c0000000-0000-4000-8000-000000000001', '{"name":"Snacks"}');
+  raise exception 'manual edit allowed in API mode';
+exception when others then if sqlerrm not like 'Your menu comes from your POS%' then raise; end if; end $$;
+select public.op_create_menu_api_key('c0000000-0000-4000-8000-000000000001', 'Toast') ->> 'key' as mkey \gset
+reset role;
+select pg_temp.ok(true, 'manual editing is blocked while the API method is on');
+select pg_temp.ok(not exists (select 1 from menu_api_keys where key_hash = :'mkey'), 'API keys are stored hashed');
+select pg_temp.as_anon('b0000000-0000-4000-8000-000000000001');
+set local role anon;
+select public.menu_api_import('pipmenu_' || repeat('0', 48), '{}') as badkey \gset
+select public.menu_api_import(:'mkey', '{"mode":"partial","categories":[{"id":"snk","name":"Snacks"}],
+  "items":[{"id":"T-1","name":"Pretzel","category":"nope","price_cents":-5}]}') as badmenu \gset
+select public.menu_api_import(:'mkey', '{"mode":"partial","categories":[{"id":"snk","name":"Snacks","sort":9}],
+  "option_groups":[{"id":"salt","name":"Salt","min":1,"max":1,"options":[{"id":"s1","name":"Sea salt","default":true},{"id":"s2","name":"No salt"}]}],
+  "items":[{"id":"T-PRETZEL","name":"Soft Pretzel","description":"Warm pretzel with mustard","category":"snk","price_cents":399,
+            "allergens":["Gluten"],"diet":["vg"],"option_groups":["salt"],"image_url":"https://cdn.example.test/pretzel.jpg"}]}') as goodmenu \gset
+reset role;
+select pg_temp.ok((:'badkey')::jsonb ->> 'ok' = 'false', 'menu API refuses an unknown key');
+select pg_temp.ok((:'badmenu')::jsonb ->> 'ok' = 'false' and jsonb_array_length((:'badmenu')::jsonb -> 'errors') >= 2
+  and not exists (select 1 from catalog_items where pos_reference_code = 'T-1'), 'invalid import lists every problem and changes nothing');
+select pg_temp.ok((:'goodmenu')::jsonb ->> 'ok' = 'true' and ((:'goodmenu')::jsonb ->> 'items_created')::int = 1, 'partial import adds the item: ' || (:'goodmenu')::text);
+select pg_temp.ok((select dietary_tags @> '{v,vg}' and pos_reference_code = 'T-PRETZEL' from catalog_items where pos_reference_code = 'T-PRETZEL'),
+  'imported item keeps its POS code (vegan also marks vegetarian)');
+select pg_temp.ok((select count(*) from menu_import_runs where status = 'REJECTED') >= 1, 'rejected imports are logged for the owner');
+set local role anon;
+select public.menu_api_import(:'mkey', '{"mode":"full","categories":[{"id":"snk","name":"Snacks"}],
+  "items":[{"id":"T-PRETZEL","name":"Soft Pretzel","description":"Warm pretzel","category":"snk","price_cents":449}]}') as fullmenu \gset
+reset role;
+select pg_temp.ok(((:'fullmenu')::jsonb ->> 'items_removed')::int >= 12
+  and (select base_price_cents from catalog_items where pos_reference_code = 'T-PRETZEL') = 449, 'full import makes the POS the source of truth');
+
+-- manual restaurants: imports switched off; orders skip the POS
+select pg_temp.as_user('a0000000-0000-4000-8000-000000000006');
+set local role authenticated;
+select public.op_create_menu_api_key('c0000000-0000-4000-8000-000000000010', 'Test') ->> 'key' as bbkey \gset
+reset role;
+set local role anon;
+select public.menu_api_import(:'bbkey', '{"categories":[],"items":[]}') as bbimport \gset
+reset role;
+select pg_temp.ok((:'bbimport')::jsonb #>> '{errors,0}' like 'This restaurant uses the manual menu%', 'menu API is off for a manual-menu restaurant');
+update brands set menu_source = 'MANUAL' where id = 'b0000000-0000-4000-8000-000000000001';
+select id as horder from orders where brand_id = 'b0000000-0000-4000-8000-000000000001' order by placed_at desc, id limit 1 \gset
+select app.pos_handoff(:'horder') as handed \gset
+select pg_temp.ok((select pos_status from orders where id = :'horder') = 'NOT_INTEGRATED',
+  'manual-menu orders go straight to the kitchen board');
+
+select pg_temp.as_user('a0000000-0000-4000-8000-000000000002');
+set local role authenticated;
+select public.op_update_item('c0000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000003', '{"store_price_cents": 1234, "is_visible": true}') as upd \gset
+do $$ begin
+  perform public.op_update_item('c0000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000003', '{"name": "Renamed"}');
+  raise exception 'manager renamed an item';
+exception when others then if sqlerrm not like 'Item details%' then raise; end if; end $$;
+reset role;
+select pg_temp.ok((select price_override_cents from catalog_item_overlays where store_id = 'c0000000-0000-4000-8000-000000000001'
+  and catalog_item_id = '10000000-0000-4000-8000-000000000003') = 1234, 'a store can set its own price');
+select pg_temp.ok(true, 'item details can only change through the chosen menu method');
+\echo '--- 14. team invites and opening hours from the app'
+select pg_temp.as_user('a0000000-0000-4000-8000-000000000002');
+set local role authenticated;
+select public.op_add_staff('c0000000-0000-4000-8000-000000000001', '{"email":"Alex@Pips.test","name":"Alex Kim","role":"KITCHEN_STAFF"}') as inv \gset
+do $$ begin
+  perform public.op_add_staff('c0000000-0000-4000-8000-000000000001', '{"email":"boss@pips.test","name":"New Boss","role":"STORE_MANAGER"}');
+  raise exception 'manager made a manager';
+exception when others then if sqlerrm not like 'FORBIDDEN%' then raise; end if; end $$;
+do $$ begin
+  perform public.op_set_store_hours('c0000000-0000-4000-8000-000000000001', '[{"day":1,"opens":"22:00","closes":"09:00"}]');
+  raise exception 'backwards hours accepted';
+exception when others then if sqlerrm not like 'Monday closes before it opens%' then raise; end if; end $$;
+select public.op_set_store_hours('c0000000-0000-4000-8000-000000000001',
+  (select jsonb_agg(jsonb_build_object('day', d, 'opens', '00:00', 'closes', '23:59')) from generate_series(0, 6) d)) as hrs \gset
+select public.op_team('c0000000-0000-4000-8000-000000000001') as team \gset
+reset role;
+select pg_temp.ok((:'inv')::jsonb ->> 'code' ~ '^[A-Z2-9]{4}-[A-Z2-9]{4}$', 'manager gets a one-time invite code');
+select pg_temp.ok(true, 'a manager cannot create another manager');
+select pg_temp.ok(((:'hrs')::jsonb ->> 'ok')::boolean and (select count(*) from store_hours where store_id = 'c0000000-0000-4000-8000-000000000001') = 7,
+  'manager sets opening hours; backwards hours are refused');
+select pg_temp.ok(exists (select 1 from jsonb_array_elements((:'team')::jsonb -> 'members') m where m ->> 'email' = 'alex@pips.test' and (m ->> 'pending')::boolean),
+  'invited person shows as pending');
+select pg_temp.ok(not exists (select 1 from operator_users where invite_code_hash = replace((:'inv')::jsonb ->> 'code', '-', '')), 'invite codes are stored hashed');
+
+select pg_temp.as_user('a0000000-0000-4000-8000-000000000010');
+set local role authenticated;
+do $$ begin
+  perform public.op_accept_invite('AAAA-AAAA');
+  raise exception 'wrong code accepted';
+exception when others then if sqlerrm not like 'That code doesn''t match%' then raise; end if; end $$;
+select public.op_accept_invite(lower((:'inv')::jsonb ->> 'code')) as acc \gset
+select public.operator_bootstrap() as alexboot \gset
+reset role;
+select pg_temp.ok((:'acc')::jsonb ->> 'role' = 'KITCHEN_STAFF' and jsonb_array_length((:'alexboot')::jsonb) = 1,
+  'the invited person enters the code and gets kitchen access');
+select pg_temp.as_user('a0000000-0000-4000-8000-000000000003');
+set local role authenticated;
+do $$ begin
+  perform public.op_remove_staff('c0000000-0000-4000-8000-000000000001', (select id from operator_users where email = 'alex@pips.test'));
+  raise exception 'shift lead removed staff';
+exception when others then if sqlerrm not like 'FORBIDDEN%' then raise; end if; end $$;
+reset role;
+select pg_temp.as_user('a0000000-0000-4000-8000-000000000002');
+set local role authenticated;
+select public.op_remove_staff('c0000000-0000-4000-8000-000000000001', (select id from operator_users where email = 'alex@pips.test')) as rem \gset
+reset role;
+select pg_temp.ok(not (select is_active from operator_users where email = 'alex@pips.test'), 'only a manager can remove staff; removed staff lose access');
 \echo 'ALL CHECKS PASSED'
 rollback;

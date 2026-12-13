@@ -72,4 +72,26 @@ void main() {
     expect(find.text('Hi! I am Pip.'), findsWidgets);
     expect(find.bySemanticsLabel(RegExp('Pip says')), findsOneWidget);
   });
+
+  testWidgets('Pip bobs a few times, then rests (no endless redraws)', (tester) async {
+    await tester.pumpWidget(MaterialApp(theme: QsrThemeBuilder.build(QsrTokens.light), home: const Scaffold(body: PipMascot())));
+    expect(tester.hasRunningAnimations, isTrue);
+    await tester.pump(const Duration(seconds: 7)); // 4 half-cycles of 1.6 s
+    await tester.pump();
+    expect(tester.hasRunningAnimations, isFalse);
+  });
+
+  testWidgets('Pip types its line once and finishes', (tester) async {
+    await tester.pumpWidget(MaterialApp(theme: QsrThemeBuilder.build(QsrTokens.light), home: const Scaffold(body: PipSays(text: 'Hello there, hungry friend!'))));
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.text('Hello there, hungry friend!'), findsNWidgets(2)); // the sizing copy + the typed text
+    await tester.pump(const Duration(seconds: 7));
+  });
+
+  testWidgets('menu image without a photo shows the drawing', (tester) async {
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: Center(child: MenuImage(artKey: 'plate', size: 80, artSize: 60)))));
+    expect(find.byType(FoodArt), findsOneWidget);
+    expect(tester.getSize(find.byType(MenuImage)), const Size(80, 80));
+    expect(FoodArt.has('plate'), isTrue);
+  });
 }

@@ -136,7 +136,7 @@ class _BagScreenState extends ConsumerState<BagScreen> {
         for (final l in asJsonList(q?['lines']).where((l) => l['is_promo_free_item'] == true || l['is_reward'] == true))
           ListTile(
             contentPadding: EdgeInsets.zero,
-            leading: Container(width: 48, height: 48, decoration: BoxDecoration(color: t.blush, borderRadius: BorderRadius.circular(t.radiusMd)), child: FoodArt(l['art_key'] as String?, size: 40)),
+            leading: Container(width: 48, height: 48, decoration: BoxDecoration(color: t.blush, borderRadius: BorderRadius.circular(t.radiusMd)), child: MenuImage(url: boot.item(l['catalog_item_id'] as String? ?? '')?.imageUrl, artKey: l['art_key'] as String?, size: 48, artSize: 40, radius: t.radiusMd)),
             title: Text(l['name'] as String),
             subtitle: Text(l['is_reward'] == true ? 'Pip Points reward' : (l['summary'] as String? ?? 'Free')),
             trailing: QsrBadge('FREE', tone: QsrTone.success),
@@ -150,7 +150,7 @@ class _BagScreenState extends ConsumerState<BagScreen> {
                 color: t.blush,
                 padding: const EdgeInsets.all(12),
                 child: Row(children: [
-                  FoodArt(boot.item(up['item_id'] as String)!.artKey, size: 48),
+                  MenuImage(url: boot.item(up['item_id'] as String)!.imageUrl, artKey: boot.item(up['item_id'] as String)!.artKey, size: 48, radius: 10),
                   const SizedBox(width: 10),
                   Expanded(child: Text(up['message'] as String? ?? 'Add ${up['item_name']}?', style: tt.bodyMedium)),
                   TextButton(
@@ -417,7 +417,7 @@ class _LineTile extends ConsumerWidget {
           width: 56,
           height: 56,
           decoration: BoxDecoration(color: t.blush, borderRadius: BorderRadius.circular(t.radiusMd)),
-          child: FoodArt(item?.artKey, size: 46),
+          child: MenuImage(url: item?.imageUrl, artKey: item?.artKey, size: 56, artSize: 46, radius: t.radiusMd),
         ),
         const SizedBox(width: 10),
         Expanded(

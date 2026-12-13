@@ -5,6 +5,7 @@ library;
 
 export 'src/art/diet_marks.dart';
 export 'src/art/food_art.dart';
+export 'src/art/menu_image.dart';
 export 'src/art/pip_mascot.dart';
 export 'src/contrast.dart';
 export 'src/money.dart';

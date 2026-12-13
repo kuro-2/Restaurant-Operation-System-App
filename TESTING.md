@@ -32,11 +32,12 @@ The live demo accounts' password is in **`D:\qsr-platform\TESTERS.local.md`** on
 | `lead@pips.test` | Restaurant | Shift lead. Can refund up to $20, resolve guest issues and use rush controls. |
 | `kitchen@pips.test` | Restaurant | Kitchen. Uses the order board and 86 items. |
 | `runner@pips.test` | Restaurant | Curbside runner. Can only hand orders over. |
-| `owner@burgerbros.test` | Restaurant | HQ of a *different* brand. Use it to prove it can't see any Pip's data. |
+| `owner@burgerbros.test` | Restaurant | HQ of a *different* brand (Burger Bros), which uses the **manual menu**. Use it to build a menu by hand, and to prove it can't see any Pip's data. |
 
 Other test data:
 - Promo codes: `PIP10` (10% off, max $5) and `WELCOME5` ($5 off $15+, once per customer).
 - Gift card: `6050000000004242`, PIN `1234`, balance $25.
+- Pip's uses the **POS (API) menu**; Burger Bros uses the **manual menu**. See [docs/MENU_SETUP.md](docs/MENU_SETUP.md).
 - Garden Salad has **no POS code**, so ordering it always lands in the restaurant's *Rescue* queue.
 - Nashville Hot Chicken starts with 12 in stock at Main St and shows "Only N left" at 5 or fewer.
 - Store *Training Kitchen* is hidden from customers. Staff can practice there.
@@ -165,7 +166,7 @@ Use one phone as the **customer** (Pip's) and the other as the **restaurant** (P
 2. Restaurant: Orders shows a red badge, and the order is in **Rescue**. Try **Retry**: it fails again because the item is still unmapped. Then do one of these:
    - **⋮ → Print ticket & cook manually** moves the order to Cooking.
    - Or **⋮ → Cancel & refund customer**. The customer's tracker shows *Refunded*.
-3. Restaurant: More → Toast POS → turn on **Simulate POS outage**. Every new order now lands in Rescue. Turn it off again afterwards.
+3. Restaurant: More → POS connection → turn on **Simulate POS outage**. Every new order now lands in Rescue. Turn it off again afterwards.
 
 **F. Refunds and roles**
 1. Restaurant (`lead@pips.test`): open a finished order → **Refund…**. A $5 partial refund works. $25 or **Full** is refused because it needs a manager.
@@ -202,6 +203,21 @@ Use one phone as the **customer** (Pip's) and the other as the **restaurant** (P
 5. App icon and splash: Pip appears on the home screen icon and on the launch screen on both phones (pink bag for the customer app, dark background with steam for the restaurant app).
 6. Accessibility: turn on VoiceOver or TalkBack and larger text. Buttons are announced and the layouts reflow. With Reduce Motion on, Pip stops bouncing and text appears instantly.
 
+
+**K. Menu setup: manual or API (HQ)**
+1. Sign in to the restaurant app as `owner@burgerbros.test`. Menu shows *Manual menu* and a **New item** button.
+2. Tap **New item**. Save it empty: every missing field is highlighted. Fill in a name, a description of at least 10 characters, a category (*+ New* makes one), a price, allergens and a photo (*Choose photo*). The preview at the top shows what customers will see. Tap **Add to menu**.
+3. Back on Menu, the item is listed under its category with its photo. Tap it → **Edit item** opens it again with everything filled in. (The customer apps in this repo are built for Pip's; a Burger Bros customer app would show it straight away, and its orders would go straight to the kitchen board because there is no POS.)
+4. Menu setup → **Options → New group**: make "Sauce", *Pick one*, *Required*, with 2 options. Edit the item and tick it.
+5. Sign in as `hq@pips.test`. Menu shows *Menu from your POS (API)*, with no New item button. Item sheets only allow stock, store price and visibility. Menu setup → **Create API key** and follow the instructions on that screen (or [docs/MENU_SETUP.md](docs/MENU_SETUP.md)). Send a broken menu: you get a list of every problem and nothing changes. Then revoke the key.
+6. As `manager@pips.test`, Menu setup shows the method but can't switch it (HQ only).
+
+**L. Team, hours, appearance**
+1. As `manager@pips.test`: More → Store settings & team → **Add**. Enter a name, an email you can receive, and a role. You get a code like `AB12-CD34`, valid for 7 days.
+2. On another phone, in the restaurant app, tap **New team member? Create account** with that email, sign in, and enter the code. The new person lands in the store with that role. A manager can add shift leads, kitchen and runners; only HQ can add managers.
+3. **Opening hours → Edit**: close a day or change its hours. The customer app shows the store as closed outside these hours.
+4. More → **Appearance**: Auto, Light or Dark. It changes instantly and is remembered on that device.
+
 ---
 
 ## 5. Automated checks (on the PC)
@@ -221,7 +237,7 @@ cd D:\qsr-platform\services\realtime_edge; go test ./...
 ```powershell
 cd D:\qsr-platform\supabase\functions\_shared; D:\dev\deno\deno.exe test
 ```
-The 54 database checks run against the live database inside a transaction that is always rolled back:
+The 81 database checks run against the live database inside a transaction that is always rolled back:
 ```powershell
 psql "postgresql://postgres:<password>@db.mjuxzellwtompiojnhph.supabase.co:5432/postgres?sslmode=require" -v ON_ERROR_STOP=1 -f D:\qsr-platform\supabase\tests\functional_and_rls_test.sql
 ```

@@ -10,6 +10,7 @@ import 'features/menu.dart';
 import 'features/more.dart';
 import 'features/orders.dart';
 import 'features/sign_in.dart';
+import 'features/team.dart';
 import 'state.dart';
 import 'widgets.dart';
 
@@ -21,17 +22,19 @@ Future<void> main() async {
   runApp(ProviderScope(overrides: [prefsProvider.overrideWithValue(prefs)], child: const RestaurantApp()));
 }
 
-class RestaurantApp extends StatelessWidget {
+final _themes = QsrThemeBuilder.fromBrandTheme(null);
+
+class RestaurantApp extends ConsumerWidget {
   const RestaurantApp({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    final (light, dark) = QsrThemeBuilder.fromBrandTheme(null);
+  Widget build(BuildContext context, WidgetRef ref) {
     return MaterialApp(
       title: "Pip's Restaurant",
       debugShowCheckedModeBanner: false,
-      theme: light,
-      darkTheme: dark,
+      theme: _themes.$1,
+      darkTheme: _themes.$2,
+      themeMode: ref.watch(themeModeProvider),
       home: const _Gate(),
     );
   }
@@ -52,15 +55,7 @@ class _Gate extends ConsumerWidget {
       error: (e, _) => Scaffold(body: ErrorView(error: e, onRetry: () => ref.invalidate(bootstrapProvider))),
       data: (list) {
         if (list.isEmpty) {
-          return Scaffold(
-            body: QsrEmptyState(
-              mascot: const PipMascot(mood: PipMood.sorry, size: 90),
-              title: 'No restaurant access',
-              message: 'This account is not on any restaurant team. Ask your manager to add you, or sign in with a team account.',
-              action: 'Sign out',
-              onAction: () => ref.read(opApiProvider).signOut(),
-            ),
-          );
+          return const JoinTeamScreen();
         }
         final ctx = ref.watch(storeContextProvider);
         if (ctx == null) return StorePicker(memberships: list);

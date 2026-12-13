@@ -115,7 +115,10 @@ class QsrThemeBuilder {
         secondarySelectedColor: t.plum,
         labelStyle: text.labelMedium?.copyWith(color: t.ink),
         secondaryLabelStyle: text.labelMedium?.copyWith(color: t.onPlum),
-        side: BorderSide(color: t.line, width: 1.5),
+        // Selected chips get a brand outline: in dark mode the selected fill is close to the page colour.
+        side: WidgetStateBorderSide.resolveWith(
+          (states) => states.contains(WidgetState.selected) ? BorderSide(color: t.magenta, width: 2) : BorderSide(color: t.line, width: 1.5),
+        ),
         shape: const StadiumBorder(),
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
         checkmarkColor: t.onPlum,

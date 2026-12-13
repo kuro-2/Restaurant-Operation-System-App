@@ -42,6 +42,10 @@ class PipMascot extends StatefulWidget {
 class _PipMascotState extends State<PipMascot> with SingleTickerProviderStateMixin {
   late final AnimationController _bob = AnimationController(vsync: this, duration: const Duration(milliseconds: 1600));
 
+  /// Pip bobs a few times when it appears, then rests. A never-ending animation would redraw
+  /// the screen 60 times a second for as long as Pip is visible (battery drain and jank).
+  bool _played = false;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -56,8 +60,11 @@ class _PipMascotState extends State<PipMascot> with SingleTickerProviderStateMix
 
   void _sync() {
     final moving = widget.animate && !context.reduceMotion;
-    if (moving && !_bob.isAnimating) {
-      _bob.repeat(reverse: true);
+    if (moving && !_played) {
+      _played = true;
+      _bob.repeat(reverse: true, count: 4).whenCompleteOrCancel(() {
+        if (mounted) _bob.value = 0;
+      });
     } else if (!moving && _bob.isAnimating) {
       _bob.stop();
       _bob.value = 0;
@@ -80,7 +87,8 @@ class _PipMascotState extends State<PipMascot> with SingleTickerProviderStateMix
       image: true,
       label: widget.semanticLabel ?? 'Pip the takeout bag mascot, ${widget.mood.name}',
       child: ExcludeSemantics(
-        child: AnimatedBuilder(
+        child: RepaintBoundary(
+          child: AnimatedBuilder(
           animation: _bob,
           builder: (context, child) {
             final v = Curves.easeInOut.transform(_bob.value);
@@ -90,6 +98,7 @@ class _PipMascotState extends State<PipMascot> with SingleTickerProviderStateMix
             );
           },
           child: picture,
+          ),
         ),
       ),
     );
@@ -110,41 +119,6 @@ class PipSays extends StatefulWidget {
 }
 
 class _PipSaysState extends State<PipSays> {
-  Timer? _timer;
-  int _shown = 0;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _start();
-  }
-
-  @override
-  void didUpdateWidget(covariant PipSays old) {
-    super.didUpdateWidget(old);
-    if (old.text != widget.text) _start();
-  }
-
-  void _start() {
-    _timer?.cancel();
-    if (context.reduceMotion) {
-      _shown = widget.text.length;
-      return;
-    }
-    _shown = 0;
-    _timer = Timer.periodic(const Duration(milliseconds: 24), (t) {
-      if (!mounted) return t.cancel();
-      setState(() => _shown = (_shown + 1).clamp(0, widget.text.length));
-      if (_shown >= widget.text.length) t.cancel();
-    });
-  }
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    super.dispose();
-  }
-
   @override
   Widget build(BuildContext context) {
     final t = context.qsr;
@@ -172,13 +146,7 @@ class _PipSaysState extends State<PipSays> {
                     bottomLeft: const Radius.circular(4),
                   ),
                 ),
-                child: Stack(
-                  children: [
-                    // Reserve the full height so the bubble doesn't jump while typing.
-                    Opacity(opacity: 0, child: Text(widget.text, style: style)),
-                    Text(widget.text.substring(0, _shown.clamp(0, widget.text.length)), style: style),
-                  ],
-                ),
+                child: _TypingText(text: widget.text, style: style),
               ),
             ),
           ],
@@ -186,4 +154,70 @@ class _PipSaysState extends State<PipSays> {
       ),
     );
   }
+}
+
+/// Types its text a few letters at a time. Only this text repaints while it types (not Pip),
+/// and it types once: a keyboard opening or a theme change doesn't start it over.
+class _TypingText extends StatefulWidget {
+  const _TypingText({required this.text, this.style});
+  final String text;
+  final TextStyle? style;
+  @override
+  State<_TypingText> createState() => _TypingTextState();
+}
+
+class _TypingTextState extends State<_TypingText> {
+  Timer? _timer;
+  int _shown = 0;
+  bool _started = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_started) _start();
+  }
+
+  @override
+  void didUpdateWidget(covariant _TypingText old) {
+    super.didUpdateWidget(old);
+    if (old.text != widget.text) _start();
+  }
+
+  void _start() {
+    _started = true;
+    _timer?.cancel();
+    if (context.reduceMotion) {
+      _shown = widget.text.length;
+      return;
+    }
+    _shown = 0;
+    _timer = Timer.periodic(const Duration(milliseconds: 32), (t) {
+      if (!mounted) return t.cancel();
+      setState(() => _shown = (_shown + 2).clamp(0, widget.text.length));
+      if (_shown >= widget.text.length) t.cancel();
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => RepaintBoundary(
+        child: Stack(
+          children: [
+            // Reserve the full height so the bubble doesn't jump while typing.
+            Visibility(
+              visible: false,
+              maintainSize: true,
+              maintainAnimation: true,
+              maintainState: true,
+              child: Text(widget.text, style: widget.style),
+            ),
+            Text(widget.text.substring(0, _shown.clamp(0, widget.text.length)), style: widget.style),
+          ],
+        ),
+      );
 }

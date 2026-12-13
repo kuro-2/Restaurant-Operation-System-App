@@ -148,7 +148,7 @@ class _AskPipScreenState extends ConsumerState<AskPipScreen> {
                         onTap: () => showItemSheet(context, item),
                         semanticLabel: '${item.name}, ${formatCents(item.priceCents)}',
                         child: Row(children: [
-                          FoodArt(item.artKey, size: 40),
+                          MenuImage(url: item.imageUrl, artKey: item.artKey, size: 40, radius: 8),
                           const SizedBox(width: 8),
                           Expanded(child: Text(item.name, style: tt.titleSmall)),
                           Text(formatCents(item.priceCents), style: tt.bodyMedium),

@@ -2,7 +2,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// Vector food illustrations from the design system (burger, chicken, fries, shake) plus
-/// salad and bowl drawn in the same style. Decorative: hidden from screen readers.
+/// salad, bowl and a covered plate drawn in the same style. Decorative: hidden from screen readers.
 class FoodArt extends StatelessWidget {
   const FoodArt(this.artKey, {super.key, this.size = 96});
 
@@ -22,6 +22,9 @@ class FoodArt extends StatelessWidget {
         '<ellipse cx="60" cy="104" rx="44" ry="6" fill="#000" opacity=".13"/><path d="M22 40q8-16 22-10 6-14 20-8 14-8 22 6 14 0 14 14" fill="#5da52f"/><path d="M28 44q10-12 22-4 8-10 20-2 12-6 20 6" fill="#86c442"/><circle cx="44" cy="46" r="7" fill="#d8352a"/><circle cx="74" cy="44" r="6" fill="#d8352a"/><circle cx="60" cy="40" r="5" fill="#f2f0d0"/><g fill="#d9a066"><ellipse cx="52" cy="52" rx="4" ry="2.4" transform="rotate(-20 52 52)"/><ellipse cx="68" cy="54" rx="4" ry="2.4" transform="rotate(25 68 54)"/></g><path d="M14 52h92q-4 46-46 46T14 52z" fill="#ffffff" stroke="#eadbc9" stroke-width="3"/><path d="M24 62h72" stroke="#c2107a" stroke-width="5" stroke-linecap="round"/>',
     'bowl':
         '<ellipse cx="60" cy="104" rx="44" ry="6" fill="#000" opacity=".13"/><path d="M22 50q38-22 76 0" fill="#f6efe0"/><g fill="#c9781f"><rect x="30" y="36" width="20" height="10" rx="4" transform="rotate(-12 40 41)"/><rect x="54" y="32" width="20" height="10" rx="4" transform="rotate(8 64 37)"/></g><g fill="#2b1a14"><circle cx="78" cy="44" r="2.6"/><circle cx="84" cy="47" r="2.6"/><circle cx="74" cy="48" r="2.6"/></g><g fill="#d8352a"><rect x="38" y="46" width="6" height="6" rx="1.5"/><rect x="47" y="48" width="6" height="6" rx="1.5"/></g><path d="M60 45q6-4 12 0" stroke="#5da52f" stroke-width="4" stroke-linecap="round" fill="none"/><path d="M14 52h92q-4 46-46 46T14 52z" fill="#c2107a"/><path d="M26 62q34 12 68 0" stroke="#fff" stroke-width="4" opacity=".55" fill="none" stroke-linecap="round"/>',
+    // a covered dish: the neutral picture for items that are none of the above
+    'plate':
+        '<ellipse cx="60" cy="104" rx="46" ry="6" fill="#000" opacity=".13"/><ellipse cx="60" cy="91" rx="48" ry="11" fill="#e6e0d4"/><ellipse cx="60" cy="89" rx="40" ry="7" fill="#fbf8f2"/><path d="M22 87C22 59 39 40 60 40s38 19 38 47z" fill="#cfd6dd"/><path d="M31 76q4-23 25-30" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" opacity=".75"/><rect x="53" y="30" width="14" height="11" rx="5.5" fill="#a9b3bd"/><rect x="18" y="84" width="84" height="6" rx="3" fill="#a9b3bd"/>',
   };
 
   static bool has(String? key) => _art.containsKey(key);

@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../state.dart';
 import '../widgets.dart';
+import 'team.dart';
 
 class SignInScreen extends ConsumerStatefulWidget {
   const SignInScreen({super.key});
@@ -80,8 +81,13 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
                 onPressed: () => showResetDialog(context, ref, _email.text),
                 child: const Text('Forgot password?'),
               ),
+              const Divider(height: 24),
+              OutlinedButton(
+                onPressed: () => showCreateAccountDialog(context, ref, _email.text),
+                child: const Text('New team member? Create account'),
+              ),
               const SizedBox(height: 8),
-              Text('Team accounts are created by your manager. Test accounts are listed in TESTING.md.', style: tt.bodySmall, textAlign: TextAlign.center),
+              Text('Your manager adds you to the team and gives you an invite code.', style: tt.bodySmall, textAlign: TextAlign.center),
             ]),
           ),
         ),

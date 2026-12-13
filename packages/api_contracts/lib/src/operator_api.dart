@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -60,8 +62,78 @@ class OperatorApi {
   Future<Json> menu(String storeId) => _obj('op_menu', {'p_store_id': storeId});
   Future<Json> setStock(String storeId, String itemId, String status, {int? quantity}) =>
       _obj('op_set_stock', {'p_store_id': storeId, 'p_item_id': itemId, 'p_status': status, 'p_quantity': quantity});
+  /// Store-level only: `store_price_cents` (null = use the menu price) and `is_visible`.
   Future<Json> updateItem(String storeId, String itemId, Json patch) =>
       _obj('op_update_item', {'p_store_id': storeId, 'p_item_id': itemId, 'p_patch': patch});
+
+  // ---- Team and opening hours ----
+  Future<Json> team(String storeId) => _obj('op_team', {'p_store_id': storeId});
+  Future<Json> addStaff(String storeId, Json member) => _obj('op_add_staff', {'p_store_id': storeId, 'p_member': member});
+  Future<Json> removeStaff(String storeId, String operatorId) => _obj('op_remove_staff', {'p_store_id': storeId, 'p_operator_id': operatorId});
+  Future<Json> acceptInvite(String code) => _obj('op_accept_invite', {'p_code': code});
+  Future<Json> setStoreHours(String storeId, List<Json> hours) => _obj('op_set_store_hours', {'p_store_id': storeId, 'p_hours': hours});
+
+  /// Creates a staff account (for someone with an invite code). Returns true when they are signed in
+  /// straight away, false when they first need to confirm their email.
+  Future<bool> signUp(String email, String password) => guard(() async {
+        final r = await _client.auth.signUp(email: email.trim(), password: password);
+        return r.session != null;
+      });
+
+  // ---- Menu setup: one method per brand (MANUAL editor or POS_API import) ----
+  Future<Json> menuSetup(String storeId) => _obj('op_menu_setup', {'p_store_id': storeId});
+  Future<Json> setMenuSource(String storeId, String source) => _obj('op_set_menu_source', {'p_store_id': storeId, 'p_source': source});
+  Future<Json> saveMenuItem(String storeId, Json item) => _obj('op_save_menu_item', {'p_store_id': storeId, 'p_item': item});
+  Future<Json> removeMenuItem(String storeId, String itemId) => _obj('op_remove_menu_item', {'p_store_id': storeId, 'p_item_id': itemId});
+  Future<Json> restoreMenuItem(String storeId, String itemId) => _obj('op_restore_menu_item', {'p_store_id': storeId, 'p_item_id': itemId});
+  Future<Json> saveMenuCategory(String storeId, Json category) =>
+      _obj('op_save_menu_category', {'p_store_id': storeId, 'p_category': category});
+  Future<Json> removeMenuCategory(String storeId, String categoryId) =>
+      _obj('op_remove_menu_category', {'p_store_id': storeId, 'p_category_id': categoryId});
+  Future<Json> reorderMenuCategories(String storeId, List<String> ids) =>
+      _obj('op_reorder_menu_categories', {'p_store_id': storeId, 'p_ids': ids});
+  Future<Json> saveOptionGroup(String storeId, Json group) => _obj('op_save_option_group', {'p_store_id': storeId, 'p_group': group});
+  Future<Json> removeOptionGroup(String storeId, String groupId) =>
+      _obj('op_remove_option_group', {'p_store_id': storeId, 'p_group_id': groupId});
+  Future<Json> createMenuApiKey(String storeId, String label) => _obj('op_create_menu_api_key', {'p_store_id': storeId, 'p_label': label});
+  Future<Json> revokeMenuApiKey(String storeId, String keyId) => _obj('op_revoke_menu_api_key', {'p_store_id': storeId, 'p_key_id': keyId});
+  Future<Json> addReward(String brandId, Json reward) => _obj('op_add_reward', {'p_brand_id': brandId, 'p_reward': reward});
+
+  /// Uploads a menu photo to the public `menu-images` bucket under the brand's folder
+  /// (only that brand's HQ admins may write there) and returns its public address.
+  Future<String> uploadMenuPhoto(String brandId, Uint8List bytes) => guard(() async {
+        final type = imageTypeOf(bytes);
+        if (type == null) throw const QsrApiException('Use a JPG, PNG or WebP photo.');
+        if (bytes.length > 3 * 1024 * 1024) throw const QsrApiException('That photo is over 3 MB. Pick a smaller one.');
+        final rnd = Random.secure();
+        final name = List.generate(20, (_) => 'abcdefghijklmnopqrstuvwxyz0123456789'[rnd.nextInt(36)]).join();
+        final path = '$brandId/$name.${type.ext}';
+        final bucket = _client.storage.from('menu-images');
+        await bucket.uploadBinary(path, bytes, fileOptions: FileOptions(contentType: type.mime, cacheControl: '31536000'));
+        return bucket.getPublicUrl(path);
+      });
+
+  /// Deletes a photo this brand uploaded (best effort: a photo that is already gone is fine).
+  Future<void> deleteMenuPhoto(String? url) async {
+    final i = url?.indexOf('/menu-images/') ?? -1;
+    if (url == null || i < 0) return;
+    try {
+      await _client.storage.from('menu-images').remove([Uri.decodeComponent(url.substring(i + '/menu-images/'.length))]);
+    } catch (_) {}
+  }
+
+  /// Recognises JPG / PNG / WebP from the file's first bytes (not from its name).
+  static ({String ext, String mime})? imageTypeOf(Uint8List b) {
+    if (b.length > 3 && b[0] == 0xFF && b[1] == 0xD8 && b[2] == 0xFF) return (ext: 'jpg', mime: 'image/jpeg');
+    if (b.length > 8 && b[0] == 0x89 && b[1] == 0x50 && b[2] == 0x4E && b[3] == 0x47) return (ext: 'png', mime: 'image/png');
+    if (b.length > 12 && b[0] == 0x52 && b[1] == 0x49 && b[2] == 0x46 && b[3] == 0x46 && b[8] == 0x57 && b[9] == 0x45 && b[10] == 0x42 && b[11] == 0x50) {
+      return (ext: 'webp', mime: 'image/webp');
+    }
+    return null;
+  }
+
+  /// The address a POS (or the restaurant's own system) posts its menu to.
+  static String get menuImportUrl => '${QsrConfig.supabaseUrl}/rest/v1/rpc/menu_api_import';
 
   Future<Json> createPromo(String storeId, Json payload) => _obj('op_create_promo', {'p_store_id': storeId, 'p_payload': payload});
   Future<Json> reviewPromo(String promoId, bool approve) => _obj('op_review_promo', {'p_promo_id': promoId, 'p_approve': approve});
