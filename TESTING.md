@@ -4,7 +4,7 @@ There are two apps and one shared backend:
 
 | App | Who uses it | Android | iPhone (no Mac needed) |
 |---|---|---|---|
-| **Pip's** (`apps/customer_mobile`) | Customers: order, track, rewards | APK | Web app (PWA) or TestFlight |
+| **Pip's** (`apps/customer_mobile`) | Customers: order, track, rewards | APK | **https://kuro-2.github.io/Restaurant-Operation-System-App/** in Safari, or TestFlight |
 | **Pip's Restaurant** (`apps/operator_mobile`) | Crew/manager/HQ: kitchen board, rush controls, menu, refunds, POS, branding | APK | Web app (PWA) or TestFlight |
 
 Both talk to the live Supabase project `mjuxzellwtompiojnhph`. It already has the full schema, security rules and demo data.
@@ -74,9 +74,22 @@ cd D:\qsr-platform\apps\customer_mobile; D:\dev\flutter\bin\flutter.bat build ap
 
 ## 3. iPhone
 
-Apple only lets you install native apps through Xcode on a Mac or through TestFlight. This PC has no Mac, so there are two ways to test.
+Apple only lets you install native apps through Xcode on a Mac or through TestFlight. This PC has no Mac, so there are three ways to test.
 
-### Option A: web app over Wi-Fi (free, works today)
+### Option A: the hosted customer app (easiest, works anywhere)
+
+The customer app is published on GitHub Pages: **https://kuro-2.github.io/Restaurant-Operation-System-App/**
+
+1. On the iPhone, open that link in **Safari**.
+2. Tap Share → **Add to Home Screen**. It then opens full-screen like a normal app.
+
+The site only has the customer app. To republish it after a change, run:
+```powershell
+D:\qsr-platform\tools\deploy_pages.ps1
+```
+The restaurant app is not hosted. iPhone users can use it over Wi-Fi (Option B) or TestFlight (Option C).
+
+### Option B: web apps over Wi-Fi (free, both apps)
 
 This is the same Flutter code, compiled for the web.
 
@@ -101,7 +114,7 @@ This is the same Flutter code, compiled for the web.
 
 Things a web app on iPhone can't do: Apple Wallet passes and push notifications. Those aren't wired to real certificates in this build anyway.
 
-### Option B: real iOS apps through TestFlight (needs an Apple Developer account, $99/yr)
+### Option C: real iOS apps through TestFlight (needs an Apple Developer account, $99/yr)
 
 `codemagic.yaml` in the repo builds the iOS apps on Codemagic's cloud Macs.
 1. In App Store Connect, create two apps with bundle IDs `com.pips.customerMobile` and `com.pips.operatorMobile`.

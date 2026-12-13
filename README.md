@@ -23,6 +23,8 @@ A quick-service restaurant platform built from the *QSR Platform Master Implemen
 
 **→ To try it on your phones, read [TESTING.md](TESTING.md).**
 
+**Customer app on the web (works on iPhone in Safari):** https://kuro-2.github.io/Restaurant-Operation-System-App/ (republish with `tools/deploy_pages.ps1`).
+
 ## Layout
 ```
 apps/customer_mobile      Flutter customer app        apps/operator_mobile   Flutter restaurant app
