@@ -143,12 +143,27 @@ class SessionController extends Notifier<SessionState> {
     return profile;
   }
 
-  Future<void> signOut() async {
-    await ref.read(apiProvider).signOut();
-    _save(state.copyWith(clearGuest: true));
+  /// Signing out (or leaving guest mode) empties the bag and group, so the next person on a shared phone
+  /// never sees, or checks out with, someone else's items, rewards or group code.
+  void _clearPersonal() {
+    ref.read(cartProvider.notifier).clear();
+    ref.read(groupProvider.notifier).set(null);
   }
 
-  void forgetGuest() => _save(state.copyWith(clearGuest: true));
+  Future<void> signOut() async {
+    try {
+      await ref.read(apiProvider).signOut();
+    } finally {
+      // clear locally even if the server call fails (e.g. the account was just deleted)
+      _clearPersonal();
+      _save(state.copyWith(clearGuest: true));
+    }
+  }
+
+  void forgetGuest() {
+    _clearPersonal();
+    _save(state.copyWith(clearGuest: true));
+  }
   void setStore(String id) => _save(state.copyWith(storeId: id));
   void setMode(String mode) => _save(state.copyWith(mode: mode));
   void setThemeMode(ThemeMode m) => _save(state.copyWith(themeMode: m));

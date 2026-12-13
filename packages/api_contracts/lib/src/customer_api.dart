@@ -15,8 +15,12 @@ class CustomerApi {
   final SupabaseClient _client;
   final String brandId;
 
-  Future<T> _rpc<T>(String fn, [Map<String, dynamic>? params]) =>
-      guard(() async => await _client.rpc(fn, params: params) as T);
+  Future<T> _rpc<T>(String fn, [Map<String, dynamic>? params]) => guard(() async {
+        final r = await _client.rpc(fn, params: params);
+        // Some RPCs return {__error} instead of raising, so a counted failure (e.g. a wrong gift card PIN) is kept.
+        if (r is Map && r['__error'] is String) throw QsrApiException(r['__error'] as String);
+        return r as T;
+      });
 
   // ---------- auth ----------
   User? get currentUser => _client.auth.currentUser;
@@ -57,6 +61,13 @@ class CustomerApi {
   Future<void> resendCode(String email) => guard(() => _client.auth.resend(type: OtpType.signup, email: email.trim()));
 
   Future<void> sendPasswordReset(String email) => guard(() => _client.auth.resetPasswordForEmail(email.trim()));
+
+  /// Finishes a reset with the 6-digit code from the email (the "Reset password" template must include {{ .Token }}).
+  /// Works on phones without deep links; the user is signed in afterwards.
+  Future<void> resetPasswordWithCode(String email, String code, String newPassword) => guard(() async {
+        await _client.auth.verifyOTP(email: email.trim(), token: code.trim(), type: OtpType.recovery);
+        await _client.auth.updateUser(UserAttributes(password: newPassword));
+      });
 
   Future<void> signOut() => guard(() => _client.auth.signOut());
 

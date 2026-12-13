@@ -415,36 +415,87 @@ class ForgotScreen extends ConsumerStatefulWidget {
 }
 
 class _ForgotScreenState extends ConsumerState<ForgotScreen> {
-  final _email = TextEditingController();
-  bool _busy = false, _sent = false;
+  final _email = TextEditingController(), _code = TextEditingController(), _password = TextEditingController();
+  bool _busy = false, _sent = false, _obscure = true;
+
+  Future<void> _run(Future<void> Function() f) async {
+    setState(() => _busy = true);
+    try {
+      await f();
+    } catch (e) {
+      if (mounted) showError(context, e);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _send() async {
+    final err = validateEmail(_email.text);
+    if (err != null) return showSnack(context, err);
+    await _run(() async {
+      await ref.read(apiProvider).sendPasswordReset(_email.text);
+      if (mounted) setState(() => _sent = true);
+    });
+  }
+
+  Future<void> _reset() async {
+    if (_code.text.trim().length != 6) return showSnack(context, 'Enter the 6-digit code from the email.');
+    if (passwordScore(_password.text) < 2) return showSnack(context, 'Use at least 8 characters with a mix of letters and numbers.');
+    await _run(() async {
+      await ref.read(apiProvider).resetPasswordWithCode(_email.text, _code.text, _password.text);
+      await ref.read(sessionProvider.notifier).afterSignIn();
+      if (!mounted) return;
+      showSnack(context, 'Password changed. You\'re signed in.');
+      context.go('/menu');
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
     return _AccessScaffold(
       title: 'Reset password',
-      pipLine: _sent ? 'Sent! Follow the link in your email to pick a new password.' : 'No worries, it happens. What\'s your email?',
+      pipLine: _sent ? 'Check your email for a 6-digit code, then pick a new password.' : 'No worries, it happens. What\'s your email?',
       mood: _sent ? PipMood.excited : PipMood.happy,
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        TextField(controller: _email, decoration: const InputDecoration(labelText: 'Email'), keyboardType: TextInputType.emailAddress, autofillHints: const [AutofillHints.email]),
-        const SizedBox(height: 16),
-        QsrPrimaryButton(
-          label: _sent ? 'Send again' : 'Send reset link',
-          busy: _busy,
-          onPressed: () async {
-            final err = validateEmail(_email.text);
-            if (err != null) return showSnack(context, err);
-            setState(() => _busy = true);
-            try {
-              await ref.read(apiProvider).sendPasswordReset(_email.text);
-              setState(() => _sent = true);
-            } catch (e) {
-              if (context.mounted) showError(context, e);
-            } finally {
-              if (mounted) setState(() => _busy = false);
-            }
-          },
-        ),
-      ]),
+      child: AutofillGroup(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          TextField(
+            controller: _email,
+            enabled: !_sent,
+            decoration: const InputDecoration(labelText: 'Email'),
+            keyboardType: TextInputType.emailAddress,
+            autofillHints: const [AutofillHints.email],
+          ),
+          if (_sent) ...[
+            const SizedBox(height: 12),
+            TextField(
+              controller: _code,
+              decoration: const InputDecoration(labelText: '6-digit code', counterText: ''),
+              keyboardType: TextInputType.number,
+              maxLength: 6,
+              autofillHints: const [AutofillHints.oneTimeCode],
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _password,
+              obscureText: _obscure,
+              autofillHints: const [AutofillHints.newPassword],
+              decoration: InputDecoration(
+                labelText: 'New password',
+                helperText: 'At least 8 characters, letters and numbers',
+                suffixIcon: IconButton(
+                  tooltip: _obscure ? 'Show password' : 'Hide password',
+                  icon: Icon(_obscure ? Icons.visibility_outlined : Icons.visibility_off_outlined),
+                  onPressed: () => setState(() => _obscure = !_obscure),
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(height: 16),
+          QsrPrimaryButton(label: _sent ? 'Set new password' : 'Send code', busy: _busy, onPressed: _sent ? _reset : _send),
+          if (_sent)
+            TextButton(onPressed: _busy ? null : _send, child: const Text('Send the code again')),
+        ]),
+      ),
     );
   }
 }

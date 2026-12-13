@@ -137,7 +137,7 @@ class _OrderView extends ConsumerWidget {
         Padding(padding: const EdgeInsets.only(top: 4), child: QsrBadge('Refunded ${formatCents(asInt(r['amount_cents']))}', tone: QsrTone.success)),
       if (asInt(order['loyalty_points_earned']) > 0)
         Padding(padding: const EdgeInsets.only(top: 8), child: QsrBadge('+${order['loyalty_points_earned']} Pip Points earned', tone: QsrTone.gold, icon: Icons.star)),
-      if (isGuest && asInt(order['shadow_points_earned']) > 0) ...[
+      if (isGuest && asInt(order['shadow_points_earned']) > 0 && status != 'CANCELLED' && status != 'REFUNDED') ...[
         const SizedBox(height: 12),
         QsrCard(
           color: t.blush,
@@ -157,7 +157,10 @@ class _OrderView extends ConsumerWidget {
           child: Text('We got your report (${(ticket['category'] as String).replaceAll('_', ' ').toLowerCase()}). '
               '${ticket['resolution'] == 'AUTO_LOYALTY_CREDIT' ? 'We added ${ticket['credit_cents']} Pip Points to say sorry.' : 'A manager will call you back.'}'),
         )
-      else if (status != 'CANCELLED')
+      // Same rule as the server: once the order is ready, or 10 minutes past due; never on refunded orders.
+      else if (status == 'READY' ||
+          status == 'COMPLETED' ||
+          (status != 'CANCELLED' && status != 'REFUNDED' && promised != null && DateTime.now().isAfter(promised.add(const Duration(minutes: 10)))))
         OutlinedButton.icon(
           onPressed: () => _reportIssue(context, ref),
           icon: const Icon(Icons.support_agent),

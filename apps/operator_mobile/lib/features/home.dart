@@ -114,6 +114,7 @@ class _Dashboard extends ConsumerWidget {
         Text('Kitchen is busy: add time to quotes', style: tt.titleSmall),
         const SizedBox(height: 6),
         SegmentedButton<int>(
+          showSelectedIcon: false, // keeps "Normal" on one line on phones
           segments: const [
             ButtonSegment(value: 0, label: Text('Normal')),
             ButtonSegment(value: 15, label: Text('+15')),

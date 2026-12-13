@@ -117,7 +117,7 @@ on conflict do nothing;
 insert into catalog_items (id, brand_id, menu_group_id, name, description, base_price_cents, calories, art_key, dietary_tags,
   spice_level, allergens, promo_tag, prep_complexity_points, is_combo, pos_reference_code, sort_order, multi_location_id) values
   ('10000000-0000-4000-8000-000000000001', 'b0000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'Smash Burger',
-   'Two smashed beef patties, American cheese, pickles, Pip sauce.', 649, 540, 'burger', '{}', 0, '{Dairy,Gluten,Egg,Sesame}', 'Your usual', 3, false, 'BRG-01', 1, 'ML-BRG-01'),
+   'Two smashed beef patties, American cheese, pickles, Pip sauce.', 649, 540, 'burger', '{}', 0, '{Dairy,Gluten,Egg,Sesame}', 'Fan favorite', 3, false, 'BRG-01', 1, 'ML-BRG-01'),
   ('10000000-0000-4000-8000-000000000002', 'b0000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000002', 'Crispy Chicken',
    'Buttermilk fried chicken, slaw, pickles on a potato bun.', 599, 490, 'chicken', '{ch}', 1, '{Gluten,Egg,Soy}', 'Best seller', 3, false, 'CHK-02', 2, 'ML-CHK-02'),
   ('10000000-0000-4000-8000-000000000003', 'b0000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000003', 'Seasoned Fries',

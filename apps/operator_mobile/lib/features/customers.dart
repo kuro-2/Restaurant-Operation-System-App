@@ -59,7 +59,8 @@ class _Tickets extends ConsumerWidget {
               if (open)
                 Wrap(spacing: 8, children: [
                   if (tk['order_id'] != null) TextButton(onPressed: () => showOrderDetail(context, tk['order_id'] as String), child: const Text('Open order')),
-                  TextButton(onPressed: () => _resolve(context, ref, tk, 'AUTO_LOYALTY_CREDIT', 300), child: const Text('Give 300 pts')),
+                  if (tk['is_member'] == true)
+                    TextButton(onPressed: () => _resolve(context, ref, tk, 'AUTO_LOYALTY_CREDIT', 300), child: const Text('Give 300 pts')),
                   TextButton(onPressed: () => _resolve(context, ref, tk, 'MANAGER_CALLBACK', 0), child: const Text('Called back')),
                   TextButton(onPressed: () => _resolve(context, ref, tk, 'DECLINED', 0), child: const Text('Decline')),
                 ]),

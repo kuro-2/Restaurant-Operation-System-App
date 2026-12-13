@@ -77,7 +77,7 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
               const SizedBox(height: 16),
               QsrPrimaryButton(label: 'Sign in', busy: _busy, onPressed: _go),
               TextButton(
-                onPressed: () => act(context, () => ref.read(opApiProvider).sendPasswordReset(_email.text), done: 'If that email is on a team, a reset link is on its way.'),
+                onPressed: () => showResetDialog(context, ref, _email.text),
                 child: const Text('Forgot password?'),
               ),
               const SizedBox(height: 8),
@@ -88,4 +88,65 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
       ),
     );
   }
+}
+
+
+/// Password reset with the 6-digit code from the email (no deep link needed on phones).
+Future<void> showResetDialog(BuildContext context, WidgetRef ref, String initialEmail) async {
+  final email = TextEditingController(text: initialEmail.trim());
+  final code = TextEditingController(), password = TextEditingController();
+  var sent = false, busy = false;
+  await showDialog<void>(
+    context: context,
+    builder: (dialogContext) => StatefulBuilder(builder: (context, setState) {
+      Future<void> run(Future<void> Function() f) async {
+        setState(() => busy = true);
+        try {
+          await f();
+        } catch (e) {
+          if (context.mounted) snack(context, e.toString());
+        } finally {
+          if (context.mounted) setState(() => busy = false);
+        }
+      }
+
+      return AlertDialog(
+        title: const Text('Reset password'),
+        content: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Text(sent ? 'We emailed a 6-digit code to your work email.' : 'We will email you a 6-digit code.'),
+            const SizedBox(height: 12),
+            TextField(controller: email, enabled: !sent, keyboardType: TextInputType.emailAddress, decoration: const InputDecoration(labelText: 'Work email')),
+            if (sent) ...[
+              const SizedBox(height: 8),
+              TextField(controller: code, keyboardType: TextInputType.number, maxLength: 6, decoration: const InputDecoration(labelText: '6-digit code', counterText: '')),
+              const SizedBox(height: 8),
+              TextField(controller: password, obscureText: true, decoration: const InputDecoration(labelText: 'New password', helperText: 'At least 8 characters')),
+            ],
+          ]),
+        ),
+        actions: [
+          TextButton(onPressed: busy ? null : () => Navigator.pop(dialogContext), child: const Text('Cancel')),
+          FilledButton(
+            onPressed: busy
+                ? null
+                : () => run(() async {
+                      final api = ref.read(opApiProvider);
+                      if (!sent) {
+                        if (!email.text.contains('@')) throw const QsrApiException('Enter your work email.');
+                        await api.sendPasswordReset(email.text);
+                        setState(() => sent = true);
+                        return;
+                      }
+                      if (code.text.trim().length != 6) throw const QsrApiException('Enter the 6-digit code.');
+                      if (password.text.length < 8) throw const QsrApiException('Use at least 8 characters.');
+                      await api.resetPasswordWithCode(email.text, code.text, password.text);
+                      if (dialogContext.mounted) Navigator.pop(dialogContext);
+                    }),
+            child: Text(sent ? 'Set password' : 'Send code'),
+          ),
+        ],
+      );
+    }),
+  );
 }

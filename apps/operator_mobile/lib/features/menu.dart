@@ -212,7 +212,11 @@ class _Promos extends ConsumerWidget {
                   if (ctx.isHq && p['hq_approved'] != true) ...[
                     TextButton(onPressed: () => act(context, () => api.reviewPromo(p['id'] as String, false), done: 'Rejected.').then((_) => ref.invalidate(menuProvider)), child: const Text('Reject')),
                     FilledButton(onPressed: () => act(context, () => api.reviewPromo(p['id'] as String, true), done: 'Approved. It\'s live.').then((_) => ref.invalidate(menuProvider)), child: const Text('Approve')),
-                  ] else if (ctx.atLeast('STORE_MANAGER'))
+                  ] else if (p['hq_approved'] != true)
+                    Text('Waiting for HQ approval', style: tt.labelMedium)
+                  else if (p['store_id'] == null && !ctx.isHq)
+                    Text(p['is_active'] == true ? 'Live · managed by HQ' : 'Off · managed by HQ', style: tt.labelMedium)
+                  else if (ctx.atLeast('STORE_MANAGER'))
                     Row(children: [
                       Text(p['is_active'] == true ? 'Live' : 'Off', style: tt.labelMedium),
                       Switch(value: p['is_active'] == true, onChanged: (v) => act(context, () => api.togglePromo(p['id'] as String, v)).then((_) => ref.invalidate(menuProvider))),

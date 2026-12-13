@@ -249,5 +249,53 @@ end $$;
 reset role;
 select pg_temp.ok(true, 'shift lead refused the sales report');
 
+\echo '--- 12. review fixes: gift card PIN lockout, ticket credit caps, one report per order, promo approval'
+select pg_temp.as_anon('b0000000-0000-4000-8000-000000000001');
+set local role anon;
+select public.check_gift_card('b0000000-0000-4000-8000-000000000001', '6050000000004242', '0000') as g1 \gset
+select public.check_gift_card('b0000000-0000-4000-8000-000000000001', '6050000000004242', '0000') as g2 \gset
+select public.check_gift_card('b0000000-0000-4000-8000-000000000001', '6050000000004242', '0000') as g3 \gset
+select public.check_gift_card('b0000000-0000-4000-8000-000000000001', '6050000000004242', '0000') as g4 \gset
+select public.check_gift_card('b0000000-0000-4000-8000-000000000001', '6050000000004242', '0000') as g5 \gset
+select public.check_gift_card('b0000000-0000-4000-8000-000000000001', '6050000000004242', '1234') as g6 \gset
+reset role;
+select pg_temp.ok((:'g1')::jsonb ->> '__error' = 'Gift card number or PIN is not right.', 'wrong gift card PIN is refused');
+select pg_temp.ok((:'g6')::jsonb ->> '__error' like 'Too many wrong PINs%', 'gift card locks after 5 wrong PINs (even with the right PIN)');
+update gift_cards set pin_locked_until = null, pin_failed_attempts = 0 where card_last4 = '4242';
+
+select pg_temp.as_user('a0000000-0000-4000-8000-000000000003');
+set local role authenticated;
+do $$ begin
+  perform public.op_resolve_ticket((select id from customer_support_tickets order by created_at desc limit 1), 'MANAGER_CALLBACK', 5000);
+  raise exception 'lead granted 5000 points';
+exception when others then
+  if sqlerrm not like 'FORBIDDEN%' then raise; end if;
+end $$;
+select public.op_resolve_ticket((select id from customer_support_tickets order by created_at desc limit 1), 'MANAGER_CALLBACK', 100) as closed \gset
+reset role;
+select pg_temp.ok((:'closed')::jsonb ->> 'status' = 'CLOSED', 'shift lead credits are capped; small credit closes the ticket');
+
+select pg_temp.as_user('a0000000-0000-4000-8000-000000000010');
+set local role authenticated;
+do $$ begin
+  perform public.report_order_issue((select order_id from customer_support_tickets order by created_at desc limit 1), 'WRONG_ITEM', 'again');
+  raise exception 'second report accepted';
+exception when others then
+  if sqlerrm not like 'We already have a report%' then raise; end if;
+end $$;
+reset role;
+select pg_temp.ok(true, 'a closed report cannot be reopened for more points');
+
+select pg_temp.as_user('a0000000-0000-4000-8000-000000000002');
+set local role authenticated;
+do $$ begin
+  perform public.op_toggle_promo('30000000-0000-4000-8000-000000000008', true);
+  raise exception 'unapproved promo switched on';
+exception when others then
+  if sqlerrm not like 'HQ has to approve%' then raise; end if;
+end $$;
+reset role;
+select pg_temp.ok(true, 'manager cannot switch on an offer HQ has not approved');
+
 \echo 'ALL CHECKS PASSED'
 rollback;

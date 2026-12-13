@@ -148,6 +148,7 @@ class QsrChoiceChip extends StatelessWidget {
     return ConstrainedBox(
       constraints: const BoxConstraints(minHeight: QsrTokens.minTap),
       child: Center(
+        widthFactor: 1, // shrink-wrap horizontally so chips flow side by side inside a Wrap
         child: ChoiceChip(
           avatar: leading,
           label: Text(label),
