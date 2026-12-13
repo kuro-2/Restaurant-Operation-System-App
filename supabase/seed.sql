@@ -2,7 +2,8 @@
 -- SEED: pilot brand "Pip's" (from design_system/) + "Burger Bros" (isolation test brand)
 -- Idempotent: fixed UUIDs + ON CONFLICT DO NOTHING. Safe to re-run.
 --
--- TEST LOGINS (test-only credentials for the demo project; change before production)
+-- TEST LOGINS (for a fresh database you seed yourself). The live pilot project's demo passwords were
+-- changed after this repo went public: see TESTERS.local.md on the project PC (git-ignored).
 --   password for every seeded account:  PipsDemo!2026
 --   Operator app:  hq@pips.test (Brand HQ admin) · manager@pips.test (Store manager, Main St)
 --                  lead@pips.test (Shift lead) · kitchen@pips.test (Kitchen) · runner@pips.test (Curbside runner)

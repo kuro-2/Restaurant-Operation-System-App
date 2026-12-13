@@ -17,11 +17,12 @@ Orders, points, refunds and so on are real rows in that database. Payments and t
 1. **Turn off email confirmation for testing.** Go to Dashboard → Authentication → Sign In / Providers → **Email**, turn off **Confirm email** and save.
    Supabase's built-in mailer only delivers to members of your Supabase team, so new test sign-ups would otherwise wait for an email that never comes.
    The app supports both cases. If confirmation stays on, the app opens a "6-digit code" screen. For that to work, add `{{ .Token }}` to the *Confirm signup* email template, and either set up custom SMTP or sign up with a team member's email.
-2. You don't need anything else to test the apps. The Edge Functions (Toast webhook and loyalty endpoints) are only for a real Toast connection; see section 7.
+2. **Forgot password** in both apps uses a 6-digit code instead of a link (links in the email open the project's Site URL, which phones cannot reach). For it to work, add `{{ .Token }}` to the *Reset password* email template, and set up custom SMTP (Authentication → Emails → SMTP) so the email reaches people outside your Supabase team.
+3. You don't need anything else to test the apps. The Edge Functions (Toast webhook and loyalty endpoints) are only for a real Toast connection; see section 7.
 
 ## 1. Test accounts
 
-The password for every seeded account is in the header of `supabase/seed.sql`.
+The live demo accounts' password is in **`D:\qsr-platform\TESTERS.local.md`** on this PC. That file is git-ignored, so the password is not in the public repo, and it is written so you can send it straight to your testers. (The password in `supabase/seed.sql` only applies to a brand-new database you seed yourself; it no longer works on the live project.)
 
 | Email | App | Role / what to try |
 |---|---|---|
@@ -40,7 +41,7 @@ Other test data:
 - Nashville Hot Chicken starts with 12 in stock at Main St and shows "Only N left" at 5 or fewer.
 - Store *Training Kitchen* is hidden from customers. Staff can practice there.
 
-The repo is public, so anyone who reads `seed.sql` can sign in to these demo accounts. Change their passwords, or delete the accounts, before you use this project for anything real.
+Give `hq@pips.test` only to people you trust: it can change brand colours, offers and loyalty rules for everyone.
 
 ---
 
@@ -153,12 +154,13 @@ Use one phone as the **customer** (Pip's) and the other as the **restaurant** (P
 
 **F. Refunds and roles**
 1. Restaurant (`lead@pips.test`): open a finished order → **Refund…**. A $5 partial refund works. $25 or **Full** is refused because it needs a manager.
-2. Restaurant (`manager@pips.test`): a full refund works. Guests → Refunds shows it with both the card refund and the Toast void.
-3. Sign in as `runner@pips.test`. The runner can only hand orders over and gets no Start cooking or Refund buttons.
+2. Exception: a shift lead *can* fully refund an order in the **Rescue** queue (⋮ → Cancel & refund), because the store failed to send it.
+3. Restaurant (`manager@pips.test`): a full refund works. Guests → Refunds shows it with both the card refund and the Toast void.
+4. Sign in as `runner@pips.test`. The runner can only hand orders over and gets no Start cooking or Refund buttons.
 
 **G. Guest issue → automatic make-good**
-1. Customer (signed in): open a completed order → **Something wrong?** → *Food was cold*. You get 300 Pip Points right away.
-2. Restaurant: Guests → **Issues** shows the ticket. Close any open ones with *Called back* or *Give 300 pts*.
+1. Customer (signed in): open a completed order → **Something wrong?** → *Food was cold*. You get 300 Pip Points right away. The button only appears once the order is ready (or 10 minutes late), and each order can be reported once.
+2. Restaurant: Guests → **Issues** shows the ticket. Close any open ones with *Called back* or *Give 300 pts* (members only; a shift lead can give at most 1,000 points, a manager 5,000).
 
 **H. Offers and branding (HQ)**
 1. As `manager@pips.test`, go to Menu → Offers → **New offer** and create "Lunch deal", 15% off, code LUNCH15. It shows *Needs HQ*, and customers can't use it yet.
@@ -204,7 +206,7 @@ cd D:\qsr-platform\services\realtime_edge; go test ./...
 ```powershell
 cd D:\qsr-platform\supabase\functions\_shared; D:\dev\deno\deno.exe test
 ```
-The 49 database checks run against the live database inside a transaction that is always rolled back:
+The 54 database checks run against the live database inside a transaction that is always rolled back:
 ```powershell
 psql "postgresql://postgres:<password>@db.mjuxzellwtompiojnhph.supabase.co:5432/postgres?sslmode=require" -v ON_ERROR_STOP=1 -f D:\qsr-platform\supabase\tests\functional_and_rls_test.sql
 ```

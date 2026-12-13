@@ -40,3 +40,6 @@ supabase/.temp/
 .DS_Store
 Thumbs.db
 dist/
+
+# private tester sheet (holds the live demo password; never commit)
+*.local.md

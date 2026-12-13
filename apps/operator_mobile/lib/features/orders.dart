@@ -262,7 +262,7 @@ class OrderTicket extends ConsumerWidget {
                           await act(
                             context,
                             () => api.fallbackPrint(order['id'] as String),
-                            done: 'Printed ticket. Order moved to cooking.',
+                            done: 'Ticket printed on the backup printer. The order is back under New.',
                           );
                         }
                         if (v == 'refund' && context.mounted) {

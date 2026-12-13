@@ -31,7 +31,7 @@ packages/toast_modifier_engine  modifier validation/pricing (mirrors SQL app.eva
 packages/payment_port     PaymentGatewayPort + MockPaymentAdapter
 packages/api_contracts    typed Supabase client used by both apps
 supabase/migrations       schema, RLS, engines, customer + operator RPCs     supabase/seed.sql  demo data
-supabase/tests            49 SQL functional + security checks (rolled back)
+supabase/tests            54 SQL functional + security checks (rolled back)
 supabase/functions        toast-webhook, toast-loyalty (Deno) + HMAC verifier tests
 services/core_api         Toast token cache + modifier-graph rules (TypeScript, node:test)
 services/realtime_edge    optional Go webhook ingress
