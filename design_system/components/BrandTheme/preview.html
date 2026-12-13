@@ -1,0 +1,71 @@
+<!-- @dsCard group="Screens" height=860 width=960 subtitle="Restaurant admin. Change name, logo, colors, font and corners with a live preview." -->
+<link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@700;800&family=Nunito+Sans:wght@600;700;800&family=Poppins:wght@500;700&family=Merriweather:wght@700&display=swap" rel="stylesheet">
+<style>
+.wrap{padding:var(--space-16);display:grid;grid-template-columns:1fr 1fr;gap:var(--space-16);align-items:start}.full{grid-column:1/-1}
+.box{border:1px solid var(--line);border-radius:var(--radius-lg);padding:var(--space-16);background:var(--surface);color:var(--ink);display:grid;gap:var(--space-12)}
+h1{font-size:26px}h2{font-size:18px}small,.muted{color:var(--muted)}
+.row{display:flex;gap:var(--space-8);align-items:center;flex-wrap:wrap}.row .grow{flex:1}
+button{min-height:44px}button[disabled]{opacity:.45;cursor:default}
+button.pick{background:var(--surface);color:var(--ink);border:1px solid var(--line)}button.pick[aria-pressed=true]{background:var(--blush);color:var(--accent);border-color:var(--accent)}
+label.sw{display:flex;justify-content:space-between;align-items:center;gap:var(--space-12);min-height:36px}label.sw input{width:22px;height:22px;accent-color:var(--magenta)}
+table{width:100%;border-collapse:collapse;font-size:14px}td,th{text-align:left;padding:6px 4px;border-bottom:1px solid var(--line)}
+</style>
+<style>
+input[type=text]{min-height:44px;border:1px solid var(--line);border-radius:var(--radius-md);padding:0 12px;font:600 15px var(--font-body);width:100%;box-sizing:border-box}
+input[type=color]{width:56px;height:44px;border:0;background:none;padding:0}
+#phone{--p:#c2107a;--on:#fff;--d:#3b0a2c;--ond:#fff;--bg:#ffffff;--tx:#240a1d;--r:18px;--btn:999px;justify-self:center;width:320px;height:640px;border:9px solid #111;border-radius:46px;overflow:hidden;background:var(--bg);color:var(--tx);display:flex;flex-direction:column}
+#phone header{display:flex;gap:10px;align-items:center;padding:28px 16px 12px;font-size:22px;font-weight:700}#logo{width:40px;height:40px;border-radius:50%;object-fit:cover;background:var(--p);color:var(--on);display:grid;place-items:center}
+.pm{margin:0 12px 10px;padding:12px;border-radius:var(--r);border:1px solid #00000018;display:flex;gap:10px;align-items:center}
+.pm b{display:block}.pm .grow{flex:1}.pm button{background:var(--p);color:var(--on);border-radius:var(--btn)}
+#offer{background:var(--d);color:var(--ond);border:0}#bar{margin:auto 12px 18px;min-height:52px;border-radius:var(--btn);background:var(--p);color:var(--on);display:grid;place-items:center}
+</style>
+<div class="wrap">
+<div class="full"><h1>Brand theme</h1><small>Match the app to your restaurant. Changes show in the preview right away.</small></div>
+<section class="box">
+<label>Restaurant name<input type="text" id="name" value="Pip's" maxlength="24"></label>
+<label class="row">Logo <input type="file" id="file" accept="image/png,image/jpeg,image/webp"></label>
+<h2>Quick presets</h2><div class="row" id="presets"></div>
+<div class="row"><label class="row">Primary <input type="color" id="c1" value="#c2107a"></label><label class="row">Dark <input type="color" id="c2" value="#3b0a2c"></label><label class="row">Background <input type="color" id="c3" value="#ffffff"></label></div>
+<small id="contrast" role="status"></small>
+<h2>Font</h2><div class="row" id="fonts"></div>
+<h2>Corners</h2><div class="row" id="corners"></div>
+<label class="sw">Show mascot<input type="checkbox" id="mas" checked></label>
+<div class="row"><button id="save">Save theme</button><button class="pick" id="reset">Reset</button><small id="saved" role="status"></small></div>
+</section>
+<div id="phone"><header><span id="logo">P</span><span id="title"></span></header>
+<div class="pm" id="mrow"><span id="pip"></span><span class="grow">Hey! Want your usual smash burger?</span></div>
+<div class="pm" id="offer"><span id="f0"></span><span class="grow"><b>Smash Combo $9.99</b>Save $3.48</span><button>Add</button></div>
+<div class="pm"><span id="f1"></span><span class="grow"><b>Smash Burger</b>$6.49</span><button>Add +</button></div>
+<div class="pm"><span id="f2"></span><span class="grow"><b>Seasoned Fries</b>$2.99</span><button>Add +</button></div>
+<div id="bar">Checkout · $9.48</div></div>
+</div>
+<script>
+function $(i){return document.getElementById(i)}
+var presets={'Magenta':['#c2107a','#3b0a2c','#ffffff'],'Classic red':['#c8161d','#3a0a0c','#fffaf0'],'Fresh green':['#1f7a3f','#0f2e1c','#f7fbf4'],'Sunny yellow':['#ffc400','#231a05','#fffdf3']};
+var fonts={Rounded:'"Baloo 2",sans-serif',Modern:'Poppins,sans-serif',Classic:'Merriweather,serif'},corners={Soft:['18px','999px'],Slight:['10px','10px'],Square:['0px','0px']};
+var font='Rounded',corner='Soft';
+function lum(h){var c=[1,3,5].map(function(i){var v=parseInt(h.substr(i,2),16)/255;return v<=.03928?v/12.92:Math.pow((v+.055)/1.055,2.4)});return .2126*c[0]+.7152*c[1]+.0722*c[2]}
+function ratio(a,b){var x=lum(a),y=lum(b);return (Math.max(x,y)+.05)/(Math.min(x,y)+.05)}
+function on(h){return ratio(h,'#ffffff')>=ratio(h,'#111111')?'#ffffff':'#111111'}
+function chips(id,obj,cur,set){var w=$(id);w.innerHTML='';Object.keys(obj).forEach(function(k){var b=document.createElement('button');b.className='pick';b.textContent=k;if(cur!=null)b.setAttribute('aria-pressed',k==cur);b.onclick=function(){set(k);draw()};w.append(b)})}
+function draw(){
+ var s=$('phone').style,p=$('c1').value,d=$('c2').value,bg=$('c3').value;
+ s.setProperty('--p',p);s.setProperty('--on',on(p));s.setProperty('--d',d);s.setProperty('--ond',on(d));s.setProperty('--bg',bg);s.setProperty('--tx',on(bg));
+ s.setProperty('--r',corners[corner][0]);s.setProperty('--btn',corners[corner][1]);s.fontFamily=fonts[font];
+ [].forEach.call($('phone').querySelectorAll('button'),function(b){b.style.fontFamily=fonts[font]});
+ $('title').textContent=$('name').value||'Your restaurant';var l=$('logo');if(l.tagName!='IMG')l.textContent=($('name').value||'R')[0].toUpperCase();
+ $('mrow').style.display=$('mas').checked?'':'none';
+ var low=ratio(p,bg)<3;$('contrast').textContent=low?'Primary is hard to see on this background. Pick a darker or lighter shade.':'Colors are readable. Button text color is picked automatically.';$('contrast').style.color=low?'var(--accent)':'var(--success)';
+ chips('fonts',fonts,font,function(k){font=k});chips('corners',corners,corner,function(k){corner=k});
+ $('saved').textContent='';
+}
+chips('presets',presets,null,function(k){$('c1').value=presets[k][0];$('c2').value=presets[k][1];$('c3').value=presets[k][2]});
+['name','c1','c2','c3','mas'].forEach(function(i){$(i).oninput=draw});
+$('file').onchange=function(){var f=this.files[0];if(!f)return;var r=new FileReader();r.onload=function(){var img=document.createElement('img');img.id='logo';img.alt='Restaurant logo';img.src=r.result;$('logo').replaceWith(img)};r.readAsDataURL(f)};
+$('save').onclick=function(){$('saved').textContent='Theme saved (demo)'};
+$('reset').onclick=function(){$('name').value="Pip's";$('file').value='';var x=document.createElement('span');x.id='logo';$('logo').replaceWith(x);$('c1').value='#c2107a';$('c2').value='#3b0a2c';$('c3').value='#ffffff';font='Rounded';corner='Soft';$('mas').checked=true;draw()};
+$('pip').innerHTML=Pip.mascot('happy',56);$('f0').innerHTML=Pip.food('burger',48);$('f1').innerHTML=Pip.food('burger',48);$('f2').innerHTML=Pip.food('fries',48);
+// mascot and fries packaging follow the primary color
+[$('pip'),$('f2')].forEach(function(e){e.innerHTML=e.innerHTML.replace(/var\(--magenta\)|#c2107a/g,'var(--p)').replace(/fill="var\(--p\)"/g,'style="fill:var(--p)"').replace(/var\(--on-magenta\)/g,'var(--on)')});
+draw();
+</script>

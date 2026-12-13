@@ -1,0 +1,96 @@
+<!-- @dsCard group="Screens" height=860 width=860 subtitle="Restaurant mobile app, iOS and Android. Connect a POS, map items, send orders, fix errors." -->
+<link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@700;800&family=Nunito+Sans:wght@600;700;800&display=swap" rel="stylesheet">
+<style>
+.pair{display:flex;gap:32px;justify-content:center;padding:var(--space-16)}figure{margin:0;display:grid;gap:var(--space-8);justify-items:center}
+.phone{width:372px;height:780px;border:9px solid #111;overflow:hidden;background:var(--ground);color:var(--ink);display:flex;flex-direction:column}
+.ios{border-radius:52px}.android{border-radius:30px}
+.status{display:flex;justify-content:space-between;align-items:center;padding:8px 22px 0;font-size:13px;height:30px;flex:none}
+.island{width:100px;height:26px;border-radius:20px;background:#111}.hole{width:14px;height:14px;border-radius:50%;background:#111}
+header{padding:var(--space-8) var(--space-16)}header h1{font-size:22px}header small{display:block;font-weight:800}
+.tabs{display:flex;gap:4px;padding:0 var(--space-12) var(--space-8)}.tabs button{flex:1;padding:0;background:none;color:var(--muted)}.tabs [aria-pressed=true]{background:var(--blush);color:var(--accent)}
+.view{flex:1;overflow:auto;padding:0 var(--space-12) var(--space-12);display:grid;gap:var(--space-8);align-content:start;scrollbar-width:none}
+h2{font-size:17px;margin-top:var(--space-4)}small{color:var(--muted)}
+button{min-height:44px}button[disabled]{opacity:.4;cursor:default}
+.ghosty{background:var(--surface);color:var(--ink);border:1px solid var(--line)}.ghosty[aria-pressed=true]{background:var(--blush);color:var(--accent);border-color:var(--accent)}
+.wide{width:100%;min-height:50px}
+.box{border:1px solid var(--line);border-radius:var(--radius-lg);padding:var(--space-8) var(--space-12);background:var(--surface)}
+.line{display:flex;gap:var(--space-8);align-items:center;justify-content:space-between;min-height:34px}.line .grow{flex:1}.line small{display:block}
+.pick{display:flex;gap:var(--space-8);flex-wrap:wrap}
+.tag{font-size:12px;font-weight:800;border-radius:var(--radius-pill);padding:2px 10px;border:1px solid currentColor;white-space:nowrap}.ok{color:var(--success)}.bad{color:var(--accent)}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:var(--space-8)}.stats .box{text-align:center}.stats b{display:block;font:800 22px var(--font-display)}
+.pic{width:54px;height:54px;border-radius:var(--radius-md);background:var(--blush);display:grid;place-items:center;flex:none}
+input[type=checkbox]{width:22px;height:22px;accent-color:var(--magenta);flex:none}
+nav{display:flex;justify-content:space-around;border-top:1px solid var(--line);padding:6px;font-size:11px;color:var(--muted);flex:none}nav span{display:grid;justify-items:center}nav .on{color:var(--accent);font-weight:800}
+.home{height:5px;width:130px;border-radius:5px;background:var(--ink);margin:4px auto 8px;flex:none}.android .home{width:90px}
+</style>
+<div class="pair" id="p"></div>
+<script>
+['ios','android'].forEach(function(os){
+var f=document.createElement('figure');
+f.innerHTML='<figcaption>'+(os=='ios'?'iOS':'Android')+'</figcaption><div class="phone '+os+'"><div class="status"><span>9:41</span><span class="'+(os=='ios'?'island':'hole')+'"></span><span>5G</span></div><header><h1>POS integration</h1><small class="state" role="status"></small></header><div class="tabs"></div><div class="view"></div><nav><span>'+Pip.icon('orders')+'Orders</span><span>'+Pip.icon('menu')+'Menu</span><span class="on">'+Pip.icon('sort')+'POS</span><span>'+Pip.icon('user')+'Store</span></nav><div class="home"></div></div>';
+p.appendChild(f);
+var q=function(s){return f.querySelector(s)},view=q('.view');
+var systems={Toast:'Sending orders needs approved partner or custom integration access.',Square:'Orders appear in Square Point of Sale after they are charged.',Clover:'Access and approval steps to be confirmed during setup.','Custom API':'Needs API documentation from your POS vendor.'};
+var st={on:false,sys:'Toast',loc:'Main St',step:1,tab:'Status',offline:false,n:51,filter:'All',confirm:false,synced:'Never',note:''};
+var set={'Send orders to POS':true,'Auto-accept orders':false,'Send tips and taxes':true,'Pull menu and prices':true,'Hide sold-out items':true,'Alert me if an order fails':true},every='5 min',kind='Takeout';
+var items=[{n:'Smash Burger',k:'burger',code:'BRG-01',p:'$6.49',m:true},{n:'Crispy Chicken',k:'chicken',code:'CHK-02',p:'$5.99',m:true},{n:'Seasoned Fries',k:'fries',code:'SDE-01',p:'$2.99',m:true},{n:'Vanilla Shake',k:'shake',code:null,p:'$3.99',m:false}];
+var orders=[],log=[];
+function el(t,c,h){var e=document.createElement(t);e.className=c||'';if(h!=null)e.innerHTML=h;return e}
+function btn(c,h,fn,label){var e=el('button',c,h);e.onclick=fn;if(label)e.setAttribute('aria-label',label);return e}
+function pic(i){return '<span class="pic">'+Pip.food(i.k,46)+'</span>'}
+function add(){view.append.apply(view,arguments)}
+function chips(list,cur,fn){var w=el('div','pick');list.forEach(function(x){var b=btn('ghosty',x,function(){fn(x);draw()});b.setAttribute('aria-pressed',x==cur);w.append(b)});return w}
+function note(t){log.unshift(t)}
+function unmatched(){return items.filter(function(i){return !i.m}).length}
+function failed(){return orders.filter(function(o){return o.s!='In POS'})}
+function push(o){
+ var bad=o.item.m?'':o.item.n+' is not mapped';if(st.offline)bad='POS offline';
+ o.s=bad?'Failed':'In POS';o.why=bad;o.tries++;if(!bad)o.ticket=o.ticket||'T-'+(1000+o.id);
+ note(bad?'Order #'+o.id+' failed: '+bad:'Order #'+o.id+' landed in '+st.sys);
+ if(bad&&set['Alert me if an order fails'])st.note='Order #'+o.id+' did not reach '+st.sys+'. It is safe on the kitchen tablet.';
+}
+function test(){var i=items[(st.n-51)%items.length],o={id:st.n++,item:i,tries:0,s:'',why:''};orders.unshift(o);push(o);draw()}
+function setup(){
+ add(el('div','box','<b>Step '+st.step+' of 3</b><small style="display:block">Optional. Without a POS, orders stay on the kitchen tablet.</small>'));
+ if(st.step==1){add(el('h2','','Choose your POS'),chips(Object.keys(systems),st.sys,function(x){st.sys=x}),el('small','',systems[st.sys]),btn('wide','Continue',function(){st.step=2;draw()}))}
+ else if(st.step==2){add(el('h2','','Which location?'),chips(['Main St','Oak Ave','Airport'],st.loc,function(x){st.loc=x}),el('small','','Each location connects on its own.'),btn('wide','Continue',function(){st.step=3;draw()}),btn('ghosty wide','Back',function(){st.step=1;draw()}))}
+ else{add(el('h2','','Allow access'),el('div','box','<div class="line">Read menu, prices and stock</div><div class="line">Create orders</div><div class="line">Read order status</div>'),el('small','','You sign in on '+st.sys+"'s own page. This app never sees your password."),btn('wide','Sign in with '+st.sys+' (demo)',function(){st.on=true;st.tab='Status';note('Connected '+st.loc+' to '+st.sys);draw()}),btn('ghosty wide','Back',function(){st.step=2;draw()}))}
+}
+function status(){
+ if(st.note){var a=el('div','box','<b class="bad">'+st.note+'</b>');a.setAttribute('role','alert');a.append(btn('ghosty wide','View failed orders',function(){st.tab='Orders';st.filter='Failed';st.note='';draw()}));add(a)}
+ var stats=el('div','stats');[['Sent',orders.length-failed().length],['Failed',failed().length],['Unmapped',unmatched()]].forEach(function(x){stats.append(el('div','box','<b>'+x[1]+'</b><small>'+x[0]+'</small>'))});add(stats);
+ add(el('div','box','<div class="line"><span>POS</span><b>'+st.sys+'</b></div><div class="line"><span>Location</span><b>'+st.loc+'</b></div><div class="line"><span>Last menu sync</span><b>'+st.synced+'</b></div><div class="line"><span>Auto sync</span><b>'+(set['Pull menu and prices']?'Every '+every:'Off')+'</b></div>'));
+ var t=btn('wide','Send test order',test);t.disabled=!set['Send orders to POS'];add(t);
+ var off=btn('ghosty wide',st.offline?'Bring POS back online':'Simulate POS offline',function(){st.offline=!st.offline;note(st.offline?'POS went offline':'POS is back online');if(!st.offline){st.note='';failed().filter(function(o){return o.why=='POS offline'}).forEach(push)}draw()});add(off);
+ add(el('h2','','Activity'),el('div','box',log.slice(0,6).map(function(x){return '<div class="line">'+x+'</div>'}).join('')));
+}
+function menuTab(){
+ add(el('div','box','<b>'+(items.length-unmatched())+' of '+items.length+' items mapped</b><small style="display:block">Unmapped items cannot be sent to the POS.</small>'));
+ items.forEach(function(i){var r=el('div','box line',pic(i)+'<div class="grow"><b>'+i.n+'</b><small>'+i.p+(i.m?' · POS code '+i.code:' · No POS match')+(i.out?' · Sold out':'')+'</small></div>');
+  if(i.m)r.append(el('span','tag ok','Mapped'));else r.append(btn('','Map to SHK-01',function(){i.m=true;i.code='SHK-01';note(i.n+' mapped to SHK-01');draw()}));add(r)});
+ add(el('small','','Modifiers (extra cheese, bacon, sizes) are mapped with their parent item.'));
+ var s=btn('wide','Sync menu now',function(){st.synced='Just now';if(!items[0].synced){items[0].p='$6.79';items[0].synced=true;items[2].out=true;note('Menu synced: Smash Burger price changed, Seasoned Fries sold out')}else note('Menu synced: no changes');draw()});s.disabled=st.offline||!set['Pull menu and prices'];add(s);
+}
+function ordersTab(){
+ add(chips(['All','Failed'],st.filter,function(x){st.filter=x}));
+ var l=st.filter=='All'?orders:failed();
+ if(!l.length)add(el('p','',st.filter=='All'?'No orders sent yet. Send a test order from Status.':'No failed orders.'));
+ l.forEach(function(o){var ok=o.s=='In POS',r=el('div','box','<div class="line">'+pic(o.item)+'<b class="grow">#'+o.id+' · '+o.item.n+'</b><span class="tag '+(ok?'ok':'bad')+'">'+o.s+'</span></div><small>'+(ok?'POS ticket '+o.ticket+' · '+kind:o.why+' · kept on kitchen tablet')+' · attempts: '+o.tries+'</small>');
+  if(!ok){var b=btn('wide','Retry',function(){push(o);draw()},'Retry order '+o.id);r.append(b)}add(r)});
+}
+function settings(){
+ var box=el('div','box');Object.keys(set).forEach(function(k){var l=el('label','line','<span>'+k+'</span>'),c=el('input');c.type='checkbox';c.checked=set[k];c.onchange=function(){set[k]=c.checked;draw()};l.append(c);box.append(l)});add(box);
+ add(el('h2','','Sync menu every'),chips(['1 min','5 min','15 min'],every,function(x){every=x}),el('h2','','Send app orders to POS as'),chips(['Takeout','Drive-thru','Curbside'],kind,function(x){kind=x}));
+ add(btn('ghosty wide',st.confirm?'Tap again to disconnect':'Disconnect '+st.sys,function(){if(!st.confirm){st.confirm=true;draw();return}st.on=false;st.step=1;st.confirm=false;st.offline=false;st.note='';orders=[];log=[];st.synced='Never';draw()}));
+}
+function draw(){
+ var y=view.scrollTop,key=st.on+st.tab+st.step;view.innerHTML='';
+ var tabs=q('.tabs');tabs.innerHTML='';tabs.style.display=st.on?'':'none';
+ ['Status','Mapping','Orders','Settings'].forEach(function(t){var b=btn('',t,function(){st.tab=t;st.confirm=false;draw()});b.setAttribute('aria-pressed',t==st.tab);tabs.append(b)});
+ var s=q('.state');s.textContent=!st.on?'Not connected':st.offline?'● '+st.sys+' offline':'● Connected to '+st.sys;s.className='state '+(st.on&&!st.offline?'ok':'bad');
+ if(!st.on)setup();else({Status:status,Mapping:menuTab,Orders:ordersTab,Settings:settings})[st.tab]();
+ view.scrollTop=key==draw.key?y:0;draw.key=key;
+}
+draw();
+});
+</script>

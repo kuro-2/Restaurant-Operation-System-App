@@ -1,0 +1,33 @@
+body{margin:0;background:var(--ground);color:var(--ink);font:600 15px/21px var(--font-body)}
+button{min-height:48px;font:800 14px var(--font-body);cursor:pointer;border:0;border-radius:var(--radius-pill);padding:var(--space-8) var(--space-16);background:var(--magenta);color:var(--on-magenta)}
+button:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+button.ghost{background:var(--surface);color:var(--ink);border:1px solid var(--muted)}
+h1,h2,h3{font-family:var(--font-display);margin:0;line-height:1.2}
+.pip{display:block;overflow:visible;animation:bob 2.8s ease-in-out infinite}
+.pip .eyes{transform-origin:60px 60px;animation:blink 4s infinite}
+.talking .mouth{transform-origin:60px 76px;animation:talk .24s infinite alternate}
+@keyframes bob{50%{transform:translateY(-4px)}}
+@keyframes blink{0%,94%,100%{transform:scaleY(1)}97%{transform:scaleY(.1)}}
+@keyframes talk{from{transform:scaleY(.25)}to{transform:scaleY(1)}}
+@media (prefers-reduced-motion:reduce){.pip,.pip *{animation:none!important}}
+.bubble{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius-lg);padding:var(--space-12);min-height:42px}
+.d{position:relative}
+.yay .pip{animation:yay .9s ease-out}
+.pip .armL{transform-origin:27px 62px;animation:wave .3s ease-in-out infinite alternate}
+.pip .armR{transform-origin:93px 62px;animation:wave .3s ease-in-out infinite alternate-reverse}
+.confetti{position:absolute;left:50%;top:50%;width:7px;height:7px;border-radius:2px;pointer-events:none}
+.flyer{position:absolute;left:0;top:0;pointer-events:none;z-index:5}
+.pop{animation:pop .4s ease-out}
+@keyframes yay{0%{transform:scale(1)}15%{transform:scale(1.15,.85)}40%{transform:translateY(-14px) scale(.95,1.08) rotate(-8deg)}60%{transform:translateY(-8px) rotate(8deg)}80%{transform:scale(1.08,.92)}100%{transform:scale(1)}}
+@keyframes wave{from{transform:rotate(-14deg)}to{transform:rotate(14deg)}}
+@keyframes pop{40%{transform:scale(1.05)}}
+@media (prefers-reduced-motion:reduce){.pop{animation:none}}/* motion: elastic press, springy release, smooth screen entrance */
+:root{--spring:cubic-bezier(.34,1.56,.64,1);--ease-out:cubic-bezier(.22,1,.36,1)}
+button,[role=button],nav button,.chip,.card[onclick]{transition:transform .38s var(--spring),box-shadow .2s var(--ease-out),background-color .2s var(--ease-out),opacity .2s;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+button:active:not(:disabled){transform:scale(.92,.9);transition-duration:.08s;transition-timing-function:var(--ease-out)}
+button:hover:not(:disabled):not(:active){transform:scale(1.025)}
+@keyframes enter{from{opacity:0;transform:translateY(14px) scale(.98)}to{opacity:1;transform:none}}
+@keyframes pop{0%{transform:scale(.6);opacity:0}60%{transform:scale(1.08);opacity:1}100%{transform:scale(1)}}
+.enter{animation:enter .45s var(--spring) both}.enter>*{animation:enter .45s var(--spring) both}.enter>*:nth-child(2){animation-delay:.04s}.enter>*:nth-child(3){animation-delay:.08s}.enter>*:nth-child(4){animation-delay:.12s}.enter>*:nth-child(5){animation-delay:.16s}.enter>*:nth-child(n+6){animation-delay:.2s}
+.pop{animation:pop .5s var(--spring) both}
+@media (prefers-reduced-motion:reduce){button,button:active,button:hover{transition:none!important;transform:none!important}.enter,.enter>*,.pop{animation:none!important}}

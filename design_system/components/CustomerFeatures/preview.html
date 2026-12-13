@@ -1,0 +1,127 @@
+<!-- @dsCard group="Screens" height=900 subtitle="Pickup and curbside, allergies, payment, tracking, group order, privacy, Ask Pip." -->
+<link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@700;800&family=Nunito+Sans:wght@600;700;800&display=swap" rel="stylesheet">
+<style>
+.phone{color:var(--ink)}
+.wrap{padding:var(--space-16)}.pick{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-bottom:var(--space-16)}
+.pick button{min-height:44px;background:var(--surface);color:var(--ink);border:1.5px solid var(--line)}.pick button[aria-pressed=true]{background:var(--magenta);color:var(--on-magenta);border-color:var(--magenta)}
+.pair{display:flex;gap:32px;justify-content:center;flex-wrap:wrap}figure{margin:0;display:grid;gap:var(--space-8);justify-items:center}
+.phone{position:relative;width:372px;height:780px;border:9px solid #111;overflow:hidden;background:var(--ground);display:flex;flex-direction:column}
+.ios{border-radius:52px}.android{border-radius:30px}
+.status{display:flex;justify-content:space-between;align-items:center;padding:8px 22px 0;font-size:13px;height:30px;flex:none}
+.island{width:100px;height:26px;border-radius:20px;background:#111}.hole{width:14px;height:14px;border-radius:50%;background:#111}
+.scr{flex:1;overflow-y:auto;padding:var(--space-8) var(--space-16) var(--space-24);display:flex;flex-direction:column;gap:var(--space-12)}
+.scr h2{font-size:22px}.scr h3{font-size:16px}.sub{margin:0;color:var(--muted);font-size:14px}
+.seg{display:flex;background:var(--blush);border-radius:14px;padding:3px;gap:3px}.seg button{flex:1;min-height:44px;background:none;color:var(--ink);border-radius:11px;padding:0 4px;font-size:13px}.seg button[aria-pressed=true]{background:var(--magenta);color:var(--on-magenta)}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.grid button{min-height:48px;background:var(--surface);color:var(--ink);border:1.5px solid var(--line);font-size:13px}.grid button[aria-pressed=true]{border-color:var(--magenta);background:var(--blush);color:var(--accent)}.grid button:disabled{opacity:.45;text-decoration:line-through}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius-lg);padding:var(--space-12);display:grid;gap:6px}
+.line{display:flex;justify-content:space-between;align-items:center;gap:8px}.line.t{font-weight:800;font-size:17px}
+.f{display:grid;gap:4px}.f label{font-weight:800;font-size:13px}.f input{min-height:48px;border:1.5px solid var(--line);border-radius:12px;padding:0 14px;font:600 16px var(--font-body);background:var(--surface);color:var(--ink);width:100%;box-sizing:border-box}.f input:focus,.chatin input:focus{outline:3px solid var(--ink);outline-offset:1px}
+.err{color:#c0261b;font-size:13px;font-weight:700}.okk{color:#1f7a3a;font-size:13px;font-weight:800}
+.tog{display:flex;justify-content:space-between;align-items:center;min-height:48px;gap:10px}.tog b{display:block}.tog small{color:var(--muted)}
+.sw{width:52px;height:32px;min-height:32px;border-radius:16px;background:var(--line);padding:0;position:relative;flex:none;color:transparent}.sw:after{content:"";position:absolute;top:3px;left:3px;width:26px;height:26px;border-radius:50%;background:#fff;transition:transform .4s var(--spring)}.sw[aria-checked=true]{background:var(--magenta)}.sw[aria-checked=true]:after{transform:translateX(20px)}
+.chip{display:inline-flex}.chips{display:flex;flex-wrap:wrap;gap:8px}.chips button{min-height:44px;background:var(--surface);color:var(--ink);border:1.5px solid var(--line);font-size:13px}.chips button[aria-pressed=true]{background:var(--magenta);color:var(--on-magenta);border-color:var(--magenta)}
+.tag{display:inline-block;font:800 11px var(--font-body);padding:3px 8px;border-radius:10px}.tag.g{background:#dff3e4;color:#14612d}.tag.r{background:#fde4e1;color:#9c1c12}
+.step{display:flex;gap:10px;align-items:center;opacity:.5}.step.on{opacity:1}.step i{width:26px;height:26px;border-radius:50%;background:var(--line);display:grid;place-items:center;font-style:normal;font-weight:800;font-size:13px;flex:none}.step.on i{background:var(--magenta);color:#fff}
+.lock{background:#111;color:#fff;border-radius:22px;padding:14px;display:grid;gap:8px}.lock small{color:#ffffffb0}.bar{height:6px;border-radius:3px;background:#ffffff30;overflow:hidden}.bar i{display:block;height:100%;background:var(--magenta);transition:width .6s var(--ease-out)}
+.hero{display:grid;justify-items:center;gap:6px;text-align:center}.hero p{margin:0;color:var(--muted)}
+.chat{display:flex;flex-direction:column;gap:8px}.m{max-width:85%;padding:10px 12px;border-radius:16px;font-size:14px;line-height:19px}.m.p{background:var(--blush);align-self:flex-start;border-bottom-left-radius:4px}.m.u{background:var(--magenta);color:var(--on-magenta);align-self:flex-end;border-bottom-right-radius:4px}
+.chatin{display:flex;gap:8px}.chatin input{flex:1;min-height:48px;border:1.5px solid var(--line);border-radius:24px;padding:0 16px;font:600 15px var(--font-body);background:var(--surface);color:var(--ink)}
+.lnk{background:none;color:var(--accent);padding:0;min-height:44px;text-decoration:underline;font-weight:800}.small{font-size:12px;color:var(--muted)}
+.ghostb{background:var(--surface);color:var(--ink);border:1px solid var(--muted)}.pay{background:#000;color:#fff}
+.home{height:5px;width:134px;border-radius:3px;background:#111;margin:6px auto;flex:none}
+</style>
+<div class="wrap"><div class="pick" id="pick" role="tablist"></div><div class="pair" id="pair"></div></div>
+<script>
+var screens=[['pickup','Pickup and curbside'],['allergy','Allergies'],['pay','Payment'],['track','Tracking'],['group','Group order'],['privacy','Privacy'],['pip','Ask Pip']];
+var cur='pickup',ST={mode:'Curbside',slot:'ASAP',vehicle:'',color:'',here:false,placed:false,allergens:{},pay:'wallet',promo:'',promoOk:false,tip:15,paid:false,step:0,issue:null,issueDone:false,gOn:false,gLock:false,notif:{upd:true,off:false,quiet:true},voice:false,del:0,chat:[['p','Hi, I am Pip, a helper bot. Tap a choice or type. You can always talk to a person.']]};
+var menu=[{n:'Smash Burger',p:649,d:[],sp:0,a:['Dairy','Gluten','Egg','Sesame']},{n:'Crispy Chicken',p:599,d:['ch'],sp:1,a:['Gluten','Egg','Soy']},{n:'Seasoned Fries',p:299,d:['vg'],sp:0,a:[]},{n:'Vanilla Shake',p:399,d:['v'],sp:0,a:['Dairy']},{n:'Garden Salad',p:549,d:['vg'],sp:0,a:['Tree nuts']},{n:'Grilled Chicken Bowl',p:699,d:['ch'],sp:1,a:['Soy']}];
+var ALL=['Peanuts','Tree nuts','Dairy','Gluten','Egg','Soy','Shellfish','Sesame'];
+function $$(c){return '$'+(c/100).toFixed(2)}
+function el(t,c,h){var e=document.createElement(t);if(c)e.className=c;if(h!=null)e.innerHTML=h;return e}
+function btn(c,h,fn,l){var b=el('button',c,h);b.type='button';b.onclick=fn;if(l)b.setAttribute('aria-label',l);return b}
+var pickEl=document.getElementById('pick');
+function drawPick(){pickEl.innerHTML='';screens.forEach(function(s){var b=btn('',s[1],function(){cur=s[0];drawPick();renderAll()});b.setAttribute('aria-pressed',cur==s[0]);b.setAttribute('role','tab');pickEl.append(b)})}
+var phones=[];
+function sw(on,fn,label){var b=btn('sw','',fn,label);b.setAttribute('role','switch');b.setAttribute('aria-checked',on);return b}
+function tog(title,desc,on,fn){var r=el('div','tog','<div><b>'+title+'</b><small>'+desc+'</small></div>');r.append(sw(on,fn,title));return r}
+function seg(opts,val,fn){var s=el('div','seg');opts.forEach(function(o){var b=btn('',o,function(){fn(o)});b.setAttribute('aria-pressed',o==val);s.append(b)});return s}
+var R={
+pickup:function(S,os,r){
+ S.append(el('h2','','Pickup'),el('p','sub','How do you want to collect, and when?'));
+ S.append(seg(['Counter','Curbside','Drive-thru'],ST.mode,function(m){ST.mode=m;r()}));
+ S.append(el('h3','','Time'));var g=el('div','grid');
+ [['ASAP','~12 min'],['12:30',''],['12:35',''],['12:40','Full'],['12:45',''],['12:50','Full']].forEach(function(s){var b=btn('',s[0]+(s[1]?'<br><small>'+s[1]+'</small>':''),function(){ST.slot=s[0];r()});b.setAttribute('aria-pressed',ST.slot==s[0]);if(s[1]=='Full'){b.disabled=true;b.setAttribute('aria-label',s[0]+' is full')}g.append(b)});S.append(g,el('p','small','Full times are at kitchen capacity so your food is not rushed.'));
+ if(ST.mode=='Curbside'){var c=el('div','card','<h3>Your car</h3>');var f=el('div','f');f.innerHTML='<label for="c'+os+'">Make and color (optional)</label><input id="c'+os+'" placeholder="Silver Honda" value="'+ST.vehicle+'">';f.querySelector('input').oninput=function(){ST.vehicle=this.value};c.append(f);S.append(c)}
+ if(!ST.placed){S.append(btn('','Place order (demo)',function(){ST.placed=true;r()}))}
+ else{var d=el('div','card pop','<b>Order #48 placed</b><span class="sub">Ready '+(ST.slot=='ASAP'?'in about 12 minutes':'at '+ST.slot)+'</span>');S.append(d);
+  if(ST.mode=='Curbside'){if(!ST.here)S.append(btn('','I am here',function(){ST.here=true;r()}),el('p','small','Tapping sends an alert to staff with your car and spot.'));else S.append(el('div','card pop','<b class="okk">Staff notified</b><span>We are bringing it out'+(ST.vehicle?' to the '+ST.vehicle:'')+'. Stay in your car.</span>'),btn('ghostb','Reset demo',function(){ST.placed=ST.here=false;r()}))}
+  else S.append(btn('ghostb','Reset demo',function(){ST.placed=false;r()}))}
+},
+allergy:function(S,os,r){
+ S.append(el('h2','','Allergy profile'),el('p','sub','Pick what to avoid. We will mark each item.'));
+ var c=el('div','chips');ALL.forEach(function(a){var b=btn('',a,function(){ST.allergens[a]=!ST.allergens[a];r()});b.setAttribute('aria-pressed',!!ST.allergens[a]);c.append(b)});S.append(c);
+ var on=ALL.filter(function(a){return ST.allergens[a]});S.append(el('h3','',on.length?'Menu for you':'Full menu'));
+ menu.forEach(function(m){var hit=m.a.filter(function(a){return ST.allergens[a]});var row=el('div','card');row.innerHTML='<div class="line"><b>'+m.n+' <span style="display:inline-flex;gap:3px;vertical-align:middle">'+Pip.marks(m,15)+'</span></b><span>'+$$(m.p)+'</span></div>'+(on.length?(hit.length?'<span class="tag r">Contains '+hit.join(', ')+'</span>':'<span class="tag g">Good fit</span>'):'<span class="small">Contains: '+(m.a.join(', ')||'none of the top 8')+'</span>');if(on.length&&hit.length)row.style.opacity='.6';S.append(row)});
+ S.append(el('p','small','Kitchens share equipment, so cross-contact is possible. Confirm severe allergies with the restaurant.'));
+},
+pay:function(S,os,r){
+ var sub=1248,tax=Math.round(sub*.0875),disc=ST.promoOk?100:0,tip=Math.round(sub*ST.tip/100),tot=sub+tax-disc+tip;
+ S.append(el('h2','','Checkout'));
+ var c=el('div','card');c.innerHTML='<div class="line"><span>Smash Burger, Fries</span><span>'+$$(sub)+'</span></div><div class="line"><span>Tax</span><span>'+$$(tax)+'</span></div><div class="line"><span>Service fee</span><span class="okk">None</span></div>'+(disc?'<div class="line"><span>PIP10 promo</span><span class="okk">-'+$$(disc)+'</span></div>':'')+'<div class="line"><span>Tip</span><span>'+$$(tip)+'</span></div><div class="line t"><span>Total</span><span>'+$$(tot)+'</span></div><span class="small">All fees shown. No surprises at the end.</span>';S.append(c);
+ S.append(el('h3','','Tip'));var t=el('div','chips');[0,10,15,20].forEach(function(p){var b=btn('',p?p+'%':'No tip',function(){ST.tip=p;r()});b.setAttribute('aria-pressed',ST.tip==p);t.append(b)});S.append(t);
+ var f=el('div','f');f.innerHTML='<label for="p'+os+'">Promo or gift card</label>';var row=el('div','chatin');var i=el('input');i.id='p'+os;i.placeholder='Try PIP10';i.value=ST.promo;row.append(i,btn('ghostb','Apply',function(){ST.promo=i.value.trim().toUpperCase();ST.promoOk=ST.promo=='PIP10';ST.promoMsg=ST.promoOk?'':'That code is not valid or has expired.';r()}));f.append(row);if(ST.promoMsg)f.append(el('div','err',ST.promoMsg));S.append(f);
+ S.append(el('h3','','Pay with'));var w=os=='ios'?'Apple Pay':'Google Pay';
+ var o=el('div','seg');[[w,'wallet'],['Visa 4417','card']].forEach(function(x){var b=btn('',x[0],function(){ST.pay=x[1];r()});b.setAttribute('aria-pressed',ST.pay==x[1]);o.append(b)});S.append(o);
+ if(ST.paid)S.append(el('div','card pop','<b class="okk">Paid '+$$(tot)+'</b><span>Receipt sent. Thank you!</span>'),btn('ghostb','Reset demo',function(){ST.paid=false;r()}));
+ else S.append(btn(ST.pay=='wallet'?'pay':'',ST.pay=='wallet'?w+' (demo)':'Pay '+$$(tot)+' (demo)',function(){ST.paid=true;r()}),el('p','small','Guest checkout is available. Create an account after your order if you like.'));
+},
+track:function(S,os,r){
+ var steps=['Received','Preparing','Ready'];
+ S.append(el('h2','','Order #48'));
+ var l=el('div','lock','<small>Pip\'s &middot; Lock Screen</small><b>'+['Order received','Being prepared','Ready for pickup'][ST.step]+'</b><div class="bar"><i style="width:'+[25,65,100][ST.step]+'%"></i></div><small>'+['Ready in about 12 min','Ready in about 6 min','Come on in, it is hot!'][ST.step]+'</small>');S.append(l);
+ steps.forEach(function(s,i){S.append(el('div','step'+(i<=ST.step?' on':''),'<i>'+(i<ST.step?'✓':i+1)+'</i><b>'+s+'</b>'))});
+ S.append(btn('ghostb',ST.step<2?'Next status (demo)':'Restart demo',function(){ST.step=(ST.step+1)%3;r()}));
+ S.append(el('p','small','This status also appears on your Lock Screen. It is for order updates only, never offers.'));
+ if(ST.issueDone)S.append(el('div','card pop','<b class="okk">Thanks for telling us</b><span>We added a $3.00 credit for: '+ST.issue+'. Sorry about that!</span>'));
+ else{S.append(el('h3','','Something wrong?'));var c=el('div','chips');['Missing item','Wrong item','Food quality','Took too long'].forEach(function(x){var b=btn('',x,function(){ST.issue=x;r()});b.setAttribute('aria-pressed',ST.issue==x);c.append(b)});S.append(c);if(ST.issue)S.append(btn('','Report: '+ST.issue,function(){ST.issueDone=true;r()}))}
+},
+group:function(S,os,r){
+ S.append(el('h2','','Group order'),el('p','sub','Everyone adds their own. One person pays.'));
+ if(!ST.gOn){S.append(el('div','hero','<p>Great for the office or a family dinner.</p>'),btn('','Start group order',function(){ST.gOn=true;r()}));return}
+ S.append(el('div','card pop','<span class="small">Share this code</span><b style="font:800 26px var(--font-display);letter-spacing:3px">PIP-4821</b>'));
+ var ppl=[['You (host)','Smash Burger',649],['Sam','Crispy Chicken',599],['Priya','Garden Salad',549]];
+ ppl.forEach(function(p){S.append(el('div','card','<div class="line"><b>'+p[0]+'</b><span>'+$$(p[2])+'</span></div><span class="sub">'+p[1]+'</span>'))});
+ S.append(el('div','card','<div class="line"><b>Jordan</b><span class="small">Still choosing...</span></div>'));
+ var t=1797;S.append(el('div','line t','<span>Group total</span><span>'+$$(t)+'</span>'));
+ if(ST.gLock)S.append(el('div','card pop','<b class="okk">Order locked</b><span>Pay '+$$(t)+' to send it to the kitchen. (Demo)</span>'));
+ else S.append(btn('','Lock and pay',function(){ST.gLock=true;r()}),el('p','small','Locking stops anyone adding more.'));
+ S.append(btn('ghostb','Cancel group order',function(){ST.gOn=ST.gLock=false;r()}));
+},
+privacy:function(S,os,r){
+ S.append(el('h2','','Notifications and privacy'));
+ S.append(tog('Order updates','Received, ready, and curbside help',ST.notif.upd,function(){ST.notif.upd=!ST.notif.upd;r()}));
+ S.append(tog('Offers and rewards news','Off until you choose. Max 2 a week.',ST.notif.off,function(){ST.notif.off=!ST.notif.off;r()}));
+ S.append(tog('Quiet hours','No offers 9 pm to 8 am',ST.notif.quiet,function(){ST.notif.quiet=!ST.notif.quiet;r()}));
+ S.append(tog('Pip voice','Off by default. We never keep recordings.',ST.voice,function(){ST.voice=!ST.voice;r()}));
+ S.append(btn('ghostb','Download my data',function(){this.textContent='We will email you a copy (demo)'}));
+ if(ST.del==0)S.append(btn('ghostb','Delete my account',function(){ST.del=1;r()}));
+ else if(ST.del==1){var c=el('div','card pop','<b>Delete your account?</b><span class="sub">Your orders, points and saved cards are removed. This cannot be undone.</span>');c.append(btn('','Yes, delete (demo)',function(){ST.del=2;r()}),btn('ghostb','Keep my account',function(){ST.del=0;r()}));S.append(c)}
+ else S.append(el('div','card pop','<b class="okk">Account deleted</b><span>Sorry to see you go. You can order as a guest any time.</span>'),btn('ghostb','Reset demo',function(){ST.del=0;r()}));
+ S.append(el('p','small','Terms of Use and Privacy Policy. Parents: this app is for ages 13 and up.'));
+},
+pip:function(S,os,r){
+ var d=el('div','hero');d.innerHTML=Pip.mascot('happy',56)+'<h2>Ask Pip</h2>';S.append(d);
+ var c=el('div','chat');ST.chat.forEach(function(m){c.append(el('div','m '+m[0],m[1]))});S.append(c);
+ var ans={"What's popular?":'Smash Burger and Seasoned Fries are favorites today. Want me to add them?','Gluten-free options':'Grilled Chicken Bowl and Seasoned Fries have no gluten in the recipe. Check Allergies for your full profile.','Reorder my usual':'Your usual is Smash Burger, Fries, Shake: $13.47. Open your bag to confirm. I do not change prices or items without you.',"Where's my order?":'Order #48 is being prepared, about 6 minutes to go.'};
+ function say(q){ST.chat.push(['u',q]);ST.chat.push(['p',ans[q]||'I am not sure about that one. Want me to get a person from the store?']);r()}
+ var ch=el('div','chips');Object.keys(ans).concat(['Talk to a person']).forEach(function(q){ch.append(btn('',q,function(){if(q=='Talk to a person'){ST.chat.push(['u',q],['p','Connecting you to the store team at Main St. They reply in about 2 minutes. (Demo)']);r()}else say(q)}))});S.append(ch);
+ var row=el('div','chatin'),i=el('input');i.placeholder='Type a question';i.setAttribute('aria-label','Type a question');row.append(i,btn('','Send',function(){if(i.value.trim())say(i.value.trim())}));S.append(row,el('p','small','Pip is a helper bot. Prices and allergens always come from the menu, not from chat.'));
+}};
+['ios','android'].forEach(function(os){
+ var f=el('figure','','<figcaption>'+(os=='ios'?'iOS':'Android')+'</figcaption><div class="phone '+os+'" data-theme="light"><div class="status"><span>9:41</span><span class="'+(os=='ios'?'island':'hole')+'"></span><span>5G</span></div><div class="scr" role="main"></div><div class="home"></div></div>');
+ document.getElementById('pair').append(f);phones.push([f.querySelector('.scr'),os]);
+});
+var last=null;
+function renderAll(){phones.forEach(function(p){var S=p[0],y=S.scrollTop,same=last==cur;S.innerHTML='';R[cur](S,p[1],renderAll);S.classList.remove('enter');if(!same){void S.offsetWidth;S.classList.add('enter');S.scrollTop=0}else S.scrollTop=y});last=cur}
+drawPick();renderAll();
+</script>

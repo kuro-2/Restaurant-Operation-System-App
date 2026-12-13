@@ -1,0 +1,1 @@
+The whole journey side by side. Customer flow: sign up, welcome, menu, customize, allergies, bag, pay, curbside pick up, tracking, ready, rewards. Restaurant flow: rush controls, sold out, curbside handoff, refund. Every phone is live. Demo only.

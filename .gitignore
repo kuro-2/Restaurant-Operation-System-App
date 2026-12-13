@@ -1,0 +1,42 @@
+# secrets
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+key.properties
+*.p8
+*.p12
+*.mobileprovision
+white_label/brands/*/signing/*
+!white_label/brands/*/signing/README.md
+white_label/brands/*/generated/
+
+# Flutter / Dart
+.dart_tool/
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+**/ios/Pods/
+**/ios/.symlinks/
+**/android/.gradle/
+**/android/local.properties
+**/android/app/debug/
+**/android/app/release/
+*.iml
+.idea/
+pubspec_overrides.yaml
+
+# Node / Deno / Go
+node_modules/
+services/realtime_edge/realtime_edge
+services/realtime_edge/*.exe
+
+# Supabase local
+supabase/.branches/
+supabase/.temp/
+
+# OS
+.DS_Store
+Thumbs.db
+dist/

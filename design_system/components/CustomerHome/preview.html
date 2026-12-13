@@ -1,0 +1,194 @@
+<!-- @dsCard group="Screens" height=860 subtitle="iOS and Android. Swipe offers, customize, check out and track an order." -->
+<link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@700;800&family=Nunito+Sans:wght@600;700;800&display=swap" rel="stylesheet">
+<style>
+.pair{display:flex;gap:32px;justify-content:center;flex-wrap:wrap;padding:var(--space-16)}figure{margin:0;display:grid;gap:var(--space-8);justify-items:center}
+.phone{position:relative;width:372px;height:780px;border:9px solid #111;overflow:hidden;background:var(--ground);display:flex;flex-direction:column}
+.ios{border-radius:52px}.android{border-radius:30px}
+.status{display:flex;justify-content:space-between;align-items:center;padding:8px 22px 0;font-size:13px;height:30px;flex:none}
+.island{width:100px;height:26px;border-radius:20px;background:#111}.hole{width:14px;height:14px;border-radius:50%;background:#111}
+.loc{display:flex;gap:6px;align-items:center;padding:var(--space-8) var(--space-16);color:var(--accent)}.loc span{color:var(--ink);font-weight:800}.loc small{margin-left:auto;color:var(--muted)}
+.stage{display:flex;gap:var(--space-8);align-items:center;margin:0 var(--space-12) var(--space-8);padding:var(--space-8);background:var(--blush);border-radius:var(--radius-lg);flex:none}
+.stage .bubble{flex:1;min-height:42px;border:0;padding:var(--space-8) var(--space-12);font-size:14px;line-height:19px}
+button.round{width:44px;height:44px;min-height:44px;padding:0;display:grid;place-items:center;background:var(--surface);color:var(--accent);flex:none}
+.scroll{flex:1;overflow:auto;scrollbar-width:none}
+.slides{display:flex;gap:var(--space-8);overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;padding:0 var(--space-12);scroll-padding:0 var(--space-12);cursor:grab}
+.slides.drag{scroll-snap-type:none;cursor:grabbing}
+.hero{position:relative;flex:0 0 calc(100% - 48px);scroll-snap-align:start;padding:var(--space-16);border-radius:var(--radius-lg);background:var(--plum);color:var(--on-plum);height:168px;box-sizing:border-box;overflow:hidden;user-select:none}
+.hero.alt{background:var(--magenta);color:var(--on-magenta)}.hero.alt button{background:var(--surface);color:var(--accent)}.hero.soft{background:var(--blush);color:var(--ink)}
+.hero h2{font-size:21px;line-height:24px;max-width:190px}.hero p{margin:4px 0 8px;font-size:13px;line-height:17px;max-width:165px}.hero .art{position:absolute;right:-8px;top:24px;pointer-events:none;filter:drop-shadow(0 10px 12px #0006)}
+.dots{display:flex;justify-content:center}.dots button{width:24px;height:24px;min-height:24px;padding:0;background:none;display:grid;place-items:center}.dots i{width:7px;height:7px;border-radius:9px;background:var(--line);transition:width .25s}.dots [aria-current=true] i{width:18px;background:var(--accent)}
+.cats{display:flex;justify-content:space-between;padding:var(--space-12) var(--space-16)}
+.cats button{background:none;color:var(--muted);padding:0;display:grid;justify-items:center;gap:2px;font-size:12px}
+.cats i{width:54px;height:54px;border-radius:50%;background:var(--blush);display:grid;place-items:center;border:2px solid transparent}
+.cats [aria-pressed=true]{color:var(--accent)}.cats [aria-pressed=true] i{border-color:var(--accent)}
+.bar{display:flex;justify-content:space-between;align-items:center;padding:0 var(--space-12) var(--space-8) var(--space-16)}.bar h3{font-size:18px}
+button.sort{display:flex;gap:6px;align-items:center;background:var(--surface);color:var(--ink);border:1px solid var(--line)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:var(--space-8);padding:0 var(--space-12) var(--space-12)}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius-lg);overflow:hidden;box-shadow:0 6px 18px #3b0a2c14;display:flex;flex-direction:column}
+.well{position:relative;background:var(--blush);display:grid;place-items:center;height:116px}.well b{position:absolute;left:8px;top:8px;font-size:11px;background:var(--plum);color:var(--on-plum);border-radius:var(--radius-pill);padding:1px 8px}
+.card .txt{padding:var(--space-8) var(--space-12);flex:1}.card h4{margin:0;font:800 14px/18px var(--font-body)}.card small{color:var(--muted)}.price{display:block;font:800 18px var(--font-display);margin-top:2px}
+.card .act{padding:0 var(--space-8) var(--space-8)}.act>button{width:100%;min-height:44px}
+.step{display:flex;justify-content:space-between;align-items:center;background:var(--magenta);color:var(--on-magenta);border-radius:var(--radius-pill)}.step button{min-height:44px;width:44px;padding:0;font-size:20px}
+.bag{background:var(--plum);color:var(--on-plum);margin:var(--space-8);border-radius:22px;padding:var(--space-8) var(--space-8) var(--space-8) var(--space-16);display:flex;gap:var(--space-12);align-items:center;flex:none}
+.bag .info{flex:1;font-size:13px}.meter{height:5px;border-radius:5px;background:#ffffff38;margin-top:5px}.meter i{display:block;height:100%;width:0;border-radius:5px;background:var(--gold);transition:width .35s}
+nav{display:flex;justify-content:space-around;border-top:1px solid var(--line);padding:6px;font-size:11px;color:var(--muted);flex:none}nav span{display:grid;justify-items:center}nav .on{color:var(--accent);font-weight:800}
+.android nav .on svg{background:var(--blush);border-radius:var(--radius-pill);padding:0 14px}
+.hero .art{animation:float 3.5s ease-in-out infinite}.card{animation:rise .4s ease-out}
+@keyframes float{50%{transform:translateY(-7px) rotate(-3deg)}}@keyframes rise{from{opacity:0;transform:translateY(10px)}}
+.sheet .panel{animation:up .25s ease-out}@keyframes up{from{transform:translateY(100%)}}
+@media (prefers-reduced-motion:reduce){.hero .art,.card,.sheet .panel{animation:none}}
+.home{height:5px;width:130px;border-radius:5px;background:var(--ink);margin:4px auto 8px;flex:none}.android .home{width:90px;height:4px}
+.sheet{position:absolute;inset:0;background:#1a0614aa;display:flex;align-items:flex-end}.sheet[hidden]{display:none}
+.sheet .panel{width:100%;background:var(--surface);border-radius:28px 28px 0 0;padding:var(--space-24) var(--space-16)}.sheet h3{margin-bottom:var(--space-12)}
+.sheet button{display:flex;justify-content:space-between;width:100%;background:none;color:var(--ink);border-radius:var(--radius-md);margin-top:4px}.sheet [aria-checked=true]{background:var(--blush);color:var(--accent)}
+.phone{color:var(--ink)}
+.search{margin:0 var(--space-12) var(--space-8);width:calc(100% - 24px);box-sizing:border-box;min-height:44px;border:1px solid var(--line);border-radius:var(--radius-pill);padding:0 var(--space-16);font:600 14px var(--font-body);background:var(--surface);color:var(--ink)}
+.cats{padding:var(--space-4) var(--space-12) var(--space-12)}.cats i{width:46px;height:46px;font-style:normal;font-size:22px;color:var(--accent)}
+.well{cursor:pointer;border:0;border-radius:0;padding:0;width:100%}button.fav{position:absolute;right:4px;top:4px;width:36px;height:36px;min-height:36px;padding:0;background:var(--surface);color:var(--accent);font-size:19px}.holder{position:relative}.holder .tag{position:absolute;left:8px;top:8px;font-size:11px;font-weight:800;background:var(--gold);color:var(--on-gold);border-radius:var(--radius-pill);padding:1px 8px;pointer-events:none}
+nav button{background:none;color:var(--muted);padding:0;min-height:44px;min-width:64px;display:grid;justify-items:center;font-size:11px}nav button[aria-current=page]{color:var(--accent)}.android nav [aria-current=page] svg{background:var(--blush);border-radius:var(--radius-pill);padding:0 14px}
+.page{padding:0 var(--space-12) var(--space-12);display:grid;gap:var(--space-8);align-content:start}.page h3{font-size:20px;margin:var(--space-4) 0}
+.box{border:1px solid var(--line);border-radius:var(--radius-lg);padding:var(--space-8) var(--space-12);background:var(--surface)}
+.line{display:flex;gap:var(--space-8);align-items:center}.line .grow{flex:1}.line small{display:block;color:var(--muted)}
+.line .step button{width:44px}.line .step span{min-width:18px;text-align:center}
+.pick{display:flex;gap:var(--space-8);flex-wrap:wrap}.pick button{background:var(--surface);color:var(--ink);border:1px solid var(--line)}.pick [aria-pressed=true]{background:var(--blush);color:var(--accent);border-color:var(--accent)}
+.wide{width:100%;min-height:52px;font-size:16px}
+.track{display:grid;gap:var(--space-8)}.track div{display:flex;gap:var(--space-12);align-items:center;color:var(--muted)}.track i{width:30px;height:30px;border-radius:50%;border:2px solid var(--line);display:grid;place-items:center;font-style:normal}.track .done{color:var(--ink)}.track .done i{background:var(--magenta);border-color:var(--magenta);color:var(--on-magenta)}
+.sheet .panel{max-height:88%;overflow:auto;box-sizing:border-box}.sheet .panel>*+*{margin-top:var(--space-12)}.sheet .panel .pick button{width:auto;display:inline-block;margin:0;border:1px solid var(--line)}.sheet .panel .wide{display:block;background:var(--magenta);color:var(--on-magenta)}.sheet .panel .step button{width:44px;display:block;color:var(--on-magenta);margin:0}
+@media (max-width:460px){.pair{padding:8px}figure{width:100%}.phone{width:100%}.cats{overflow-x:auto;gap:8px}}
+.mk{display:flex;align-items:center;gap:4px;min-height:16px;margin:2px 0}.mk.big{font-size:13px;color:var(--muted);font-weight:700;gap:6px;justify-content:center}.mk.big span{margin-left:4px}
+.legendbox{padding:var(--space-8) var(--space-16) var(--space-16)}
+.hero.gold{background:var(--gold);color:var(--on-gold)}
+</style>
+<div class="pair" id="p"></div>
+<script>
+var items=[
+{n:'Smash Burger',k:'burger',cat:'Burgers',p:649,cal:540,d:[],sp:0,tag:'Your usual',say:'Nice pick! Fries with that?',opts:[['Extra cheese',99],['Add bacon',149],['No onions',0]]},
+{n:'Crispy Chicken',k:'chicken',cat:'Chicken',p:599,cal:490,d:['ch'],sp:1,tag:'Best seller',say:'Crispy choice! Add a shake?',opts:[['Make it spicy',0],['Extra pickles',0],['Add cheese',99]]},
+{n:'Seasoned Fries',k:'fries',cat:'Sides',p:299,cal:320,d:['vg'],sp:0,say:'Fries are in. Good call.',opts:[['Large size',100],['Cheese sauce',89],['No salt',0]]},
+{n:'Vanilla Shake',k:'shake',cat:'Drinks',p:399,cal:580,d:['v'],sp:0,say:'Cold and creamy. Love it!',opts:[['Large size',120],['No whipped cream',0]]},
+{n:'Plant Burger',k:'burger',cat:'Burgers',p:699,cal:480,d:['vg'],sp:0,tag:'New',say:'Plant power! Good pick.',opts:[['Extra pickles',0],['Add cheese',99]]},
+{n:'Nashville Hot Chicken',k:'chicken',cat:'Chicken',p:749,cal:620,d:['ch'],sp:3,tag:'Spicy',say:'Hot one! Want a shake to cool down?',opts:[['Less spicy',0],['Extra pickles',0],['Add cheese',99]]}];
+var offers=[
+{n:'Smash Combo',p:999,k:'burger',t:'Burger, fries, shake. Save $3.48.',c:''},
+{n:'Chicken Meal',p:949,k:'chicken',t:'Sandwich, fries, shake. Save $3.48.',c:'alt'},
+{n:'Shake Duo',p:600,k:'shake',t:'Two vanilla shakes. Save $1.98.',c:'soft'},
+{n:'Family Box',p:2999,k:'fries',t:'4 burgers and 4 fries. Save $7.93.',c:'gold'}];
+var sorts=[['Recommended'],['Price: low to high',function(a,b){return a.p-b.p}],['Price: high to low',function(a,b){return b.p-a.p}],['Calories: low to high',function(a,b){return a.cal-b.cal}]];
+function $$(c){return '$'+(c/100).toFixed(2)}
+['ios','android'].forEach(function(os){
+var f=document.createElement('figure');
+f.innerHTML='<figcaption>'+(os=='ios'?'iOS':'Android')+'</figcaption><div class="phone '+os+'" data-theme="light"><div class="status"><span>9:41</span><span class="'+(os=='ios'?'island':'hole')+'"></span><span>5G</span></div><div class="loc">'+Pip.icon('pin')+'<span class="store"></span><small class="eta">Ready in 12 min</small></div><div class="stage"><div class="d" data-size="62"></div><div class="bubble" aria-live="polite"></div><button class="round v" aria-pressed="false" aria-label="Pip voice">'+Pip.icon('mute')+'</button></div><div class="scroll"></div><div class="bag"><div class="info"><span class="n"></span><div class="meter"><i></i></div></div><button class="go">View bag</button></div><nav></nav><div class="home"></div><div class="sheet" hidden><div class="panel" role="dialog" aria-modal="true"></div></div></div>';
+p.appendChild(f);
+var q=function(s){return f.querySelector(s)},phone=q('.phone'),d=q('.d'),b=q('.bubble'),v=q('.v'),view=q('.scroll'),sh=q('.sheet'),panel=q('.panel');
+var voice=false,cart=[],favs={},cat='All',sort=0,term='',tab='menu',mood,timers=[],slide=0;
+var store='Main St',tip=15,way='Counter pickup',points=420,redeem=false,order=null,history=[{n:'1× Smash Burger, 1× Seasoned Fries',lines:[[0,1],[2,1]],when:'Last Friday'}];
+function el(tag,cls,html){var e=document.createElement(tag);e.className=cls||'';if(html!=null)e.innerHTML=html;return e}
+function btn(cls,html,fn,label){var e=el('button',cls,html);e.onclick=fn;if(label)e.setAttribute('aria-label',label);return e}
+function say(m,t){Pip.say(d,b,m,t,voice)}
+function settle(){clearTimeout(mood);mood=setTimeout(function(){d.innerHTML=Pip.mascot('happy',62)},3200)}
+function cheer(t){say('excited',t);Pip.celebrate(d);settle()}
+function bump(e){e.classList.remove('pop');void e.offsetWidth;e.classList.add('pop')}
+function count(){return cart.reduce(function(s,l){return s+l.qty},0)}
+function sub(){return cart.reduce(function(s,l){return s+l.qty*l.p},0)}
+function qtyOf(n){return cart.reduce(function(s,l){return s+(l.n==n?l.qty:0)},0)}
+function add(item,opts,qty,from){
+ opts=opts||[];var key=item.n+'|'+opts.map(function(o){return o[0]}).join(),l=cart.find(function(x){return x.key==key});
+ var rect=from&&from.getBoundingClientRect();
+ if(!l){l={key:key,n:item.n,k:item.k,p:item.p+opts.reduce(function(s,o){return s+o[1]},0),note:opts.map(function(o){return o[0]}).join(', '),qty:0};cart.push(l)}
+ l.qty+=qty||1;render(true);
+ if(rect&&tab=='menu')Pip.fly({getBoundingClientRect:function(){return rect}},q('.go'),Pip.food(item.k,70),phone);
+ cheer(item.say||item.n+' is in. Great deal!');bump(q('.bag'));
+}
+function less(key){var l=cart.find(function(x){return x.key==key});if(!l)return;if(--l.qty<1)cart.splice(cart.indexOf(l),1);render(true);clearTimeout(mood);say('happy','No problem, I took it out.')}
+function stepper(n,minus,plus,name,label){var s=el('div','step');s.append(btn('','−',minus,'Remove one '+name),el('span','',label||n),btn('','+',plus,'Add one '+name));return s}
+function close(){sh.hidden=true}
+function open(label){panel.innerHTML='';panel.setAttribute('aria-label',label);sh.hidden=false;panel.append(el('h3','',label))}
+sh.onclick=function(e){if(e.target==sh)close()};
+function customize(i){
+ var chosen=[],n=1;open(i.n);var art=el('div','',Pip.food(i.k,120));art.style.cssText='display:grid;place-items:center';
+ var pick=el('div','pick'),go,st;
+ function total(){go.textContent='Add '+n+' · '+$$(n*(i.p+chosen.reduce(function(s,o){return s+o[1]},0)))}
+ i.opts.forEach(function(o){var e=btn('',o[0]+(o[1]?' +'+$$(o[1]):''),function(){var k=chosen.indexOf(o);k<0?chosen.push(o):chosen.splice(k,1);e.setAttribute('aria-pressed',k<0);total()});e.setAttribute('aria-pressed',false);pick.append(e)});
+ st=stepper(n,function(){if(n>1)n--;st.children[1].textContent=n;total()},function(){n++;st.children[1].textContent=n;total()},i.n);
+ go=btn('wide','',function(){close();add(i,i.opts.filter(function(o){return chosen.indexOf(o)>-1}),n)});
+ var spL=['','Mild','Medium','Hot'],nm={v:'Vegetarian',vg:'Vegan',ch:'Chicken'};var mk=el('div','mk big',Pip.marks(i,18)+(i.d.length||i.sp?'<span>'+i.d.map(function(k){return nm[k]}).concat(i.sp?['Spice: '+spL[i.sp]]:[]).join(' · ')+'</span>':''));
+ panel.append(art,el('small','',i.cal+' cal before extras'),mk,pick,st,go);total();
+}
+function sortSheet(){open('Sort menu');sorts.forEach(function(s,k){var e=btn('',s[0],function(){sort=k;close();render()});e.setAttribute('aria-pressed',k==sort);if(k==sort)e.style.cssText='background:var(--blush);color:var(--accent)';panel.append(e)})}
+function fillGrid(g,still){
+ var l=items.filter(function(i){return (cat=='All'||(cat=='Faves'?favs[i.n]:i.cat==cat))&&i.n.toLowerCase().indexOf(term)>-1});if(sorts[sort][1])l.sort(sorts[sort][1]);g.innerHTML='';
+ l.forEach(function(i){var c=el('article','card'),n=qtyOf(i.n),h=el('div','holder'),well=btn('well',Pip.food(i.k,104),function(){customize(i)},'Customize '+i.n);if(still)c.style.animation='none';
+  var fav=btn('fav',favs[i.n]?'♥':'♡',function(){favs[i.n]=!favs[i.n];render(true);if(favs[i.n])cheer('Saved to your favorites!')},'Favorite '+i.n);fav.setAttribute('aria-pressed',!!favs[i.n]);
+  h.append(well,fav);if(i.tag)h.append(el('span','tag',i.tag));
+  var act=el('div','act');
+  if(n){var mine=cart.filter(function(x){return x.n==i.n});act.append(stepper(n,function(){less(mine[mine.length-1].key)},function(){add(i,[],1,well)},i.n,n+' in bag'))}else act.append(btn('','Add +',function(){add(i,[],1,well)},'Add '+i.n));
+  c.append(h,el('div','txt','<h4>'+i.n+'</h4><span class="mk">'+Pip.marks(i,15)+'</span><small>'+i.cal+' cal</small><span class="price">'+$$(i.p)+'</span>'),act);g.append(c)});
+ if(!l.length)g.append(el('p','',cat=='Faves'?'Tap a heart to save a favorite.':'Nothing matches that search.'));
+}
+function menu(still){
+ var slides=el('div','slides'),dots=el('div','dots');
+ offers.forEach(function(o,k){var h=el('div','hero '+o.c,'<h2>'+o.n+'<br>'+$$(o.p)+'</h2><p>'+o.t+'</p>');h.append(btn('','Add deal',function(){add(o,[],1,h.querySelector('.art svg'))},'Add '+o.n),el('span','art',Pip.food(o.k,118)));slides.append(h);
+  var dot=btn('','<i></i>',function(){go(k)},'Show offer '+(k+1));dot.setAttribute('aria-current',k==slide);dots.append(dot)});
+ function step(){return slides.firstChild.offsetWidth+8}
+ function go(k){slides.scrollTo({left:k*step(),behavior:'smooth'})}
+ slides.onscroll=function(){slide=Math.min(offers.length-1,Math.round(slides.scrollLeft/step()));[].forEach.call(dots.children,function(x,k){x.setAttribute('aria-current',k==slide)})};
+ // touch swipes natively; this adds mouse dragging
+ var x0=null,start,moved;
+ slides.onpointerdown=function(e){moved=false;if(e.pointerType!='mouse')return;x0=e.clientX;start=slides.scrollLeft};
+ slides.onpointermove=function(e){if(x0==null)return;var dx=e.clientX-x0;if(Math.abs(dx)>5){if(!moved){moved=true;slides.classList.add('drag');slides.setPointerCapture(e.pointerId)}slides.scrollLeft=start-dx}};
+ slides.onpointerup=slides.onpointercancel=function(e){if(x0==null)return;var dx=e.clientX-x0;x0=null;if(!moved)return;slides.classList.remove('drag');go(Math.max(0,Math.min(offers.length-1,Math.round(start/step())+(dx<-40?1:dx>40?-1:0))))};
+ var search=el('input','search');search.type='search';search.placeholder='Search the menu';search.setAttribute('aria-label','Search the menu');search.value=term;
+ var cats=el('div','cats'),grid=el('div','grid');
+ search.oninput=function(){term=search.value.toLowerCase().trim();fillGrid(grid,true)};
+ [['All','burger'],['Faves'],['Burgers','burger'],['Chicken','chicken'],['Sides','fries'],['Drinks','shake']].forEach(function(c){var e=btn('','<i>'+(c[1]?Pip.food(c[1],34):'♥')+'</i>'+c[0],function(){cat=c[0];render(true)});e.setAttribute('aria-pressed',cat==c[0]);cats.append(e)});
+ var bar=el('div','bar','<h3>'+(cat=='All'?'Popular now':cat)+'</h3>');bar.append(btn('sort',Pip.icon('sort',18)+'<span>'+(sort?sorts[sort][0].split(':')[0]:'Sort')+'</span>',sortSheet));
+ view.append(search,slides,dots,cats,bar,grid,el('div','legendbox',Pip.legend()));fillGrid(grid,still);slides.scrollLeft=slide*step();
+}
+function money(){var s=sub(),off=redeem&&cart.some(function(l){return l.n=='Vanilla Shake'})?399:0,tax=Math.round((s-off)*.0825),t=Math.round((s-off)*tip/100);return {s:s,off:off,tax:tax,tip:t,total:s-off+tax+t}}
+function chooser(list,value,set,fmt){var w=el('div','pick');list.forEach(function(x){var e=btn('',fmt?fmt(x):x,function(){set(x);render(true)});e.setAttribute('aria-pressed',x==value);w.append(e)});return w}
+function bagPage(){
+ var pg=el('div','page','<h3>Your bag</h3>');view.append(pg);
+ if(!cart.length){pg.append(el('p','','Your bag is empty.'),btn('wide','Browse the menu',function(){show('menu')}));return}
+ cart.forEach(function(l){var r=el('div','box line',Pip.food(l.k,44)+'<div class="grow"><b>'+l.n+'</b><small>'+(l.note?l.note+' · ':'')+$$(l.p*l.qty)+'</small></div>');r.append(stepper(l.qty,function(){less(l.key)},function(){l.qty++;render(true);cheer('One more '+l.n+'!')},l.n));pg.append(r)});
+ var m=money();
+ if(m.s>=1500)pg.append(el('div','box line',Pip.food('fries',44)+'<div class="grow"><b>Seasoned Fries</b><small>Reward for spending $15</small></div><b>Free</b>'));
+ if(points>=500&&cart.some(function(l){return l.n=='Vanilla Shake'}))pg.append(chooser([false,true],redeem,function(x){redeem=x},function(x){return x?'Use 500 points: free shake':'Keep my points'}));
+ pg.append(el('b','','How to get it'),chooser(['Counter pickup','Curbside','Drive-thru'],way,function(x){way=x}),el('b','','Tip the crew'),chooser([0,10,15,20],tip,function(x){tip=x},function(x){return x+'%'}));
+ var rows=[['Subtotal',m.s],['Points reward',-m.off],['Tax (sample 8.25%)',m.tax],['Tip',m.tip]].filter(function(r){return r[1]||r[0]=='Subtotal'});
+ pg.append(el('div','box',rows.map(function(r){return '<div class="line"><span class="grow">'+r[0]+'</span>'+(r[1]<0?'−'+$$(-r[1]):$$(r[1]))+'</div>'}).join('')+'<div class="line"><b class="grow">Total</b><b>'+$$(m.total)+'</b></div>'));
+ pg.append(btn('wide','Place order · '+$$(m.total),place),el('small','','Demo checkout. No payment is taken.'));
+}
+function place(){
+ var m=money();if(m.off)points-=500;points+=Math.floor((m.s-m.off)/10);
+ var names=cart.map(function(l){return l.qty+'× '+l.n}).join(', ');
+ history.unshift({n:names,saved:cart.map(function(l){return Object.assign({},l)}),when:'Today'});
+ order={id:48,items:names,step:0,way:way,total:m.total};cart=[];redeem=false;timers.forEach(clearTimeout);show('orders');
+ say('cooking','Order in! I will watch the grill.');Pip.celebrate(d);
+ timers=[setTimeout(function(){order.step=1;if(tab=='orders')render(true);say('cooking','Your food is on the grill.')},4000),setTimeout(function(){order.step=2;if(tab=='orders')render(true);cheer('Order 48 is ready. Come and get it!')},9000)];
+}
+function thumbs(names){return '<span style="display:flex;gap:4px;margin:6px 0">'+names.split(', ').map(function(x){var k=/Chicken/.test(x)?'chicken':/Shake/.test(x)?'shake':/Fries|Family/.test(x)?'fries':'burger';return '<span style="background:var(--blush);border-radius:10px;padding:2px;display:grid">'+Pip.food(k,40)+'</span>'}).join('')+'</span>'}
+function ordersPage(){
+ var pg=el('div','page','<h3>Orders</h3>');view.append(pg);
+ if(order)pg.append(el('div','box','<b>Order #'+order.id+' · '+order.way+'</b>'+thumbs(order.items)+'<small style="display:block">'+order.items+' · '+$$(order.total)+'</small><div class="track" style="margin-top:8px">'+['Order received','Cooking','Ready'].map(function(x,k){return '<div class="'+(k<=order.step?'done':'')+'"><i>'+(k<=order.step?'✓':k+1)+'</i>'+x+'</div>'}).join('')+'</div>'));
+ history.forEach(function(h){var r=el('div','box line','<div class="grow"><b>'+h.when+'</b>'+thumbs(h.n)+'<small>'+h.n+'</small></div>');r.append(btn('','Reorder',function(){
+  (h.saved||h.lines.map(function(x){var i=items[x[0]];return {key:i.n+'|',n:i.n,k:i.k,p:i.p,note:'',qty:x[1]}})).forEach(function(s){var l=cart.find(function(c){return c.key==s.key});l?l.qty+=s.qty:cart.push(Object.assign({},s))});show('bag');cheer('Your usual is back in the bag!')}));pg.append(r)});
+}
+function rewardsPage(){
+ view.append(el('div','page','<h3>Rewards</h3><div class="box" style="background:var(--plum);color:var(--on-plum)"><b style="font:800 40px var(--font-display);line-height:48px">'+points+'</b> points<div class="meter"><i style="width:'+Math.min(100,points/5)+'%"></i></div><p style="margin:8px 0">'+(points>=500?'Free shake ready. Add one and redeem it in your bag.':(500-points)+' points to a free shake')+'</p></div><div class="box">Earn 10 points for every $1 you spend.</div>'));
+}
+function accountPage(){
+ var pg=el('div','page','<h3>Account</h3>');view.append(pg);
+ pg.append(el('b','','Pickup store'),chooser(['Main St','Oak Ave','Airport'],store,function(x){store=x}),el('b','','Appearance'),chooser(['light','dark'],phone.dataset.theme,function(x){phone.dataset.theme=x},function(x){return x=='light'?'Light':'Dark'}),el('b','','Pip voice'),chooser([false,true],voice,setVoice,function(x){return x?'On':'Off'}),el('div','box','Allergy? Ask the crew before ordering.'));
+}
+function setVoice(on){voice=on;v.innerHTML=Pip.icon(on?'sound':'mute');v.setAttribute('aria-pressed',on);if(on)say('happy','Hi, I am Pip. I will walk you through it.');else try{speechSynthesis.cancel()}catch(e){}}
+function bagBar(){var n=count(),s=sub();q('.bag').style.display=tab=='menu'?'':'none';
+ q('.n').textContent=!n?'Add $15 to get free fries':n+(n>1?' items':' item')+(s>=1500?' · Free fries unlocked':' · '+$$(1500-s)+' to free fries');
+ q('.meter i').style.width=Math.min(100,s/15)+'%';q('.go').textContent=n?'View bag · '+$$(s):'View bag'}
+function nav(){var n=q('nav');n.innerHTML='';[['menu','Menu','menu'],['bag','Bag','orders'],['orders','Orders','pin'],['rewards','Rewards','gift'],['account','Account','user']].forEach(function(t){var e=btn('',Pip.icon(t[2])+t[1]+(t[0]=='bag'&&count()?' ('+count()+')':''),function(){show(t[0])});if(t[0]==tab)e.setAttribute('aria-current','page');n.append(e)})}
+function render(keep){var y=keep?view.scrollTop:0;view.innerHTML='';({menu:menu,bag:bagPage,orders:ordersPage,rewards:rewardsPage,account:accountPage})[tab](keep);view.scrollTop=y;bagBar();nav();q('.store').textContent='Pickup · '+store}
+function show(t){tab=t;close();render()}
+q('.go').onclick=function(){if(!count()){say('sorry','Your bag is empty. Add something tasty!');return}show('bag')};
+v.onclick=function(){setVoice(!voice);if(tab=='account')render(true)};
+d.innerHTML=Pip.mascot('happy',62);b.textContent='Hey! Want your usual smash burger?';render();
+});
+</script>

@@ -1,0 +1,1 @@
+Seven customer flows for iOS and Android: pickup time and curbside check-in, allergy profile with Good Fit menu, payment with fees and promo, tracking with Lock Screen status and "something wrong?", group order, notifications and privacy with account deletion, and Ask Pip. Demo only: nothing is sent or stored.

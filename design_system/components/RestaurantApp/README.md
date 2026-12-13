@@ -1,0 +1,1 @@
+Restaurant manager app for phone and tablet: home dashboard, live orders, menu and offers, customer management, POS integration and store settings, sharing one set of sample data. Prototype only; needs a backend, staff sign-in with roles, real customer consent records and POS vendor API access.

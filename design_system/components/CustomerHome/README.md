@@ -1,0 +1,1 @@
+Customer app for iOS and Android: swipeable offers, search, favorites, sort, item customizing, bag with tip and tax, demo order tracking, reorder, rewards points and account settings. The consumer supplies menu, photos, prices, calories, offers, tax rates, payment and live order status. Voice starts off.

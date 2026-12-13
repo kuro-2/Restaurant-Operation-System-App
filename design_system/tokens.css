@@ -1,0 +1,83 @@
+/* QSR food ordering design system — generated from tokens.json */
+:root, [data-theme="light"] {
+  --ground: #fff8ef; /* Page background. Warm cream, so bread and fries look golden. */
+  --surface: #ffffff; /* Cards, sheets, tab bar. */
+  --blush: #ffebd9; /* Food image wells, quiet fills, mascot stage. Warm peach. */
+  --ink: #2b1a14; /* Primary text on ground, surface and blush. Espresso brown. */
+  --muted: #735e56; /* Secondary text on ground, surface and blush. */
+  --line: #eadbc9; /* Hairlines and card borders (decorative). */
+  --magenta: #c2107a; /* Brand color: primary actions and Pip. Pair with on-magenta. */
+  --on-magenta: #ffffff; /* Text and Pip's face on magenta. */
+  --accent: #c2107a; /* Magenta text and icons on ground, surface and blush. Use about 10% of a screen. */
+  --plum: #2b1a14; /* Premium panels: offers and bag bar. Espresso. Pair with on-plum. */
+  --on-plum: #ffffff; /* Text on plum. */
+  --success: #146c3c; /* Ready and unlocked states. */
+  --on-success: #ffffff; /* Text on success. */
+  --gold: #ffb703; /* Deals, badges and progress. Golden yellow reads as friendly. Pair with on-gold. */
+  --on-gold: #2b1a14; /* Text on gold. */
+  --chili: #c93a17; /* Hot and popular tags and the spice meter. Use sparingly; red also means error. */
+  --on-chili: #ffffff; /* Text on chili. */
+}
+[data-theme="dark"] {
+  --ground: #1a110d;
+  --surface: #2a1d17;
+  --blush: #3a2a21;
+  --ink: #fff3e6;
+  --muted: #cdb8a8;
+  --line: #4a372b;
+  --magenta: #c2107a;
+  --on-magenta: #ffffff;
+  --accent: #ff7cc4;
+  --plum: #3a241b;
+  --on-plum: #ffffff;
+  --success: #5fce8e;
+  --on-success: #0f2417;
+  --gold: #ffc83d;
+  --on-gold: #2b1a14;
+  --chili: #ff8a63;
+  --on-chili: #2b1a14;
+}
+:root {
+  --space-4: 4px; /* Icon gaps. */
+  --space-8: 8px; /* Inside controls. */
+  --space-12: 12px; /* Between cards. */
+  --space-16: 16px; /* Screen padding. */
+  --space-24: 24px; /* Between sections. */
+  --radius-md: 12px; /* Buttons, thumbnails. */
+  --radius-lg: 18px; /* Cards, speech bubble. */
+  --radius-pill: 999px; /* Chips and steppers. */
+  --font-display: "Baloo 2", system-ui, sans-serif;
+  --font-body: "Nunito Sans", system-ui, sans-serif;
+  --text-title: 800 26px/30px var(--font-display);
+  --text-heading: 700 18px/24px var(--font-display);
+  --text-body: 600 15px/21px var(--font-body);
+  --text-caption: 600 13px/17px var(--font-body);
+}
+.title {
+  font-family: var(--font-display);
+  font-size: 26px;
+  line-height: 30px;
+  font-weight: 800;
+  letter-spacing: 0;
+}
+.heading {
+  font-family: var(--font-display);
+  font-size: 18px;
+  line-height: 24px;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+.body {
+  font-family: var(--font-body);
+  font-size: 15px;
+  line-height: 21px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.caption {
+  font-family: var(--font-body);
+  font-size: 13px;
+  line-height: 17px;
+  font-weight: 600;
+  letter-spacing: 0;
+}

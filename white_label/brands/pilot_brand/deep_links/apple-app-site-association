@@ -1,0 +1,15 @@
+{
+  "applinks": {
+    "details": [
+      {
+        "appIDs": ["TEAMID1234.com.pips.order"],
+        "components": [
+          { "/": "/order/*", "comment": "Order tracking links from SMS / email" },
+          { "/": "/group/*", "comment": "Group order invite (PIP-xxxx)" },
+          { "/": "/offers/*", "comment": "Offer deep links" }
+        ]
+      }
+    ]
+  },
+  "webcredentials": { "apps": ["TEAMID1234.com.pips.order"] }
+}

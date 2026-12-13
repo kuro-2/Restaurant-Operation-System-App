@@ -1,0 +1,101 @@
+<!-- @dsCard group="Screens" height=860 subtitle="iOS and Android. Welcome, sign in, create account, verify code, forgot password, success." -->
+<link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@700;800&family=Nunito+Sans:wght@600;700;800&display=swap" rel="stylesheet">
+<style>
+.phone{color:var(--ink)}
+.pair{display:flex;gap:32px;justify-content:center;flex-wrap:wrap;padding:var(--space-16)}figure{margin:0;display:grid;gap:var(--space-8);justify-items:center}
+.phone{position:relative;width:372px;height:780px;border:9px solid #111;overflow:hidden;background:var(--ground);display:flex;flex-direction:column}
+.ios{border-radius:52px}.android{border-radius:30px}
+.status{display:flex;justify-content:space-between;align-items:center;padding:8px 22px 0;font-size:13px;height:30px;flex:none}
+.island{width:100px;height:26px;border-radius:20px;background:#111}.hole{width:14px;height:14px;border-radius:50%;background:#111}
+.scr{flex:1;overflow-y:auto;padding:var(--space-8) var(--space-16) var(--space-24);display:flex;flex-direction:column;gap:var(--space-12)}
+.top{display:flex;align-items:center;min-height:44px}.top button{background:none;color:var(--accent);padding:0;min-width:44px;font-size:26px}
+.hero{display:grid;justify-items:center;gap:var(--space-8);text-align:center;padding:var(--space-8) 0}
+.hero h2{font-size:26px}.hero p{margin:0;color:var(--muted)}
+.bubble.s{font-size:14px;line-height:19px;text-align:center;background:var(--blush);border:0}
+.f{display:grid;gap:4px}.f label{font-weight:800;font-size:13px}
+.f input{min-height:48px;border:1.5px solid var(--line);border-radius:12px;padding:0 14px;font:600 16px var(--font-body);background:var(--surface);color:var(--ink);width:100%;box-sizing:border-box}
+.f input:focus{outline:3px solid var(--ink);outline-offset:1px;border-color:var(--magenta)}
+.f.bad input{border-color:#c0261b}.f .err{color:#c0261b;font-size:13px;font-weight:700;min-height:0}
+.pw{position:relative}.pw button{position:absolute;right:4px;top:2px;background:none;color:var(--accent);min-height:44px;padding:0 10px}
+.meter{display:flex;gap:4px}.meter i{flex:1;height:5px;border-radius:3px;background:var(--line)}.meter i.on{background:var(--magenta)}.hint{font-size:12px;color:var(--muted)}
+.chk{display:flex;gap:10px;align-items:flex-start;font-size:13px;line-height:18px;font-weight:600}.chk input{width:22px;height:22px;margin:0;accent-color:var(--magenta);flex:none}
+.row{display:flex;gap:8px}.row>*{flex:1}
+button.ghost.soc{display:flex;gap:8px;justify-content:center;align-items:center}
+.or{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:13px}.or:before,.or:after{content:"";flex:1;height:1px;background:var(--line)}
+.lnk{background:none;color:var(--accent);padding:0;min-height:44px;text-decoration:underline;font-weight:800}
+.code{display:flex;gap:8px;justify-content:center}.code input{width:44px;height:54px;text-align:center;font:800 22px var(--font-display);border:1.5px solid var(--muted);border-radius:12px;background:var(--surface);color:var(--ink);padding:0}
+.code input:focus{outline:3px solid var(--ink);border-color:var(--magenta)}
+.reward{background:var(--plum);color:var(--on-plum);border-radius:var(--radius-lg);padding:var(--space-16);text-align:center}.reward b{font:800 28px var(--font-display);display:block}
+.small{font-size:12px;color:var(--muted);text-align:center}
+.home{height:5px;width:134px;border-radius:3px;background:#111;margin:6px auto;flex:none}
+</style>
+<div class="pair" id="pair"></div>
+<script>
+function ok(e){return /^[^@\s]+@[^@\s]+\.[^@\s]{2,}$/.test(e)}
+function score(p){var s=0;if(p.length>=8)s++;if(/[A-Z]/.test(p)&&/[a-z]/.test(p))s++;if(/\d/.test(p))s++;if(/[^A-Za-z0-9]/.test(p)||p.length>=12)s++;return s}
+['ios','android'].forEach(function(os){
+var fig=document.createElement('figure');
+fig.innerHTML='<figcaption>'+(os=='ios'?'iOS':'Android')+'</figcaption><div class="phone '+os+'" data-theme="light"><div class="status"><span>9:41</span><span class="'+(os=='ios'?'island':'hole')+'"></span><span>5G</span></div><div class="scr" role="main"></div><div class="home"></div></div>';
+document.getElementById('pair').append(fig);
+var S=fig.querySelector('.scr'),email='',name='',stack=[];
+function el(t,c,h){var e=document.createElement(t);if(c)e.className=c;if(h!=null)e.innerHTML=h;return e}
+function btn(c,h,fn,label){var b=el('button',c,h);b.type='button';b.onclick=fn;if(label)b.setAttribute('aria-label',label);return b}
+function go(fn,back){if(back!==false)stack.push(cur);cur=fn;S.innerHTML='';fn();S.scrollTop=0;var f=S.querySelector('input');}
+var cur=welcome;
+function backBtn(){var t=el('div','top');t.append(btn('','‹',function(){go(stack.pop()||welcome,false)},'Back'));return t}
+function hero(mood,title,text,say){var h=el('div','hero'),d=el('div');d.innerHTML=Pip.mascot(mood,say?64:84);h.append(d,el('h2','',title));if(text)h.append(el('p','',text));return h}
+function field(id,label,type,ph,auto,extra){var f=el('div','f');f.innerHTML='<label for="'+os+id+'">'+label+'</label>';var i=el('input');i.id=os+id;i.type=type;i.placeholder=ph||'';i.autocomplete=auto||'off';var w=el('div');w.className=type=='password'?'pw':'';w.append(i);if(type=='password'){var t=btn('','Show',function(){i.type=i.type=='password'?'text':'password';t.textContent=i.type=='password'?'Show':'Hide'},'Show or hide password');w.append(t)}f.append(w,el('div','err'));f.i=i;f.setErr=function(m){f.classList.toggle('bad',!!m);f.lastChild.textContent=m||'';i.setAttribute('aria-invalid',!!m)};return f}
+function social(){var w=el('div');w.style.display='grid';w.style.gap='8px';w.append(el('div','or','or'));[['Continue with Apple','Apple'],['Continue with Google','Google']].forEach(function(x){w.append(btn('ghost soc',x[0],function(){name=name||'Alex';go(success)},x[0]+' (demo)'))});return w}
+function welcome(){
+ S.append(hero('excited',"Welcome to Pip's",'Order faster, earn rewards, save your favorites.'));
+ S.append(btn('','Sign in',function(){go(signin)}),btn('ghost','Create account',function(){go(signup)}),btn('lnk','Continue as guest',function(){go(guest)}));
+ S.append(el('p','small','By continuing you agree to the Terms of Use and Privacy Policy.'));
+}
+function signin(){
+ S.append(backBtn(),hero('happy','Welcome back','Sign in to see your rewards and past orders.'));
+ var e=field('e','Email or phone','email','you@example.com','username'),p=field('p','Password','password','Your password','current-password');
+ var forgot=btn('lnk','Forgot password?',function(){go(forgot2)});forgot.style.alignSelf='flex-end';
+ var kp=el('label','chk','<input type="checkbox" checked> Keep me signed in');
+ var s=btn('','Sign in',function(){var a=e.i.value.trim(),b=p.i.value;e.setErr(!a?'Enter your email or phone.':(a.indexOf('@')>-1&&!ok(a)?'That email does not look right.':''));p.setErr(!b?'Enter your password.':b.length<8?'Passwords have at least 8 characters.':'');if(e.classList.contains('bad')||p.classList.contains('bad'))return;email=a;name=a.split('@')[0];go(success)});
+ S.append(e,p,forgot,kp,s,social(),el('div','small','New here?'),btn('ghost','Create account',function(){go(signup)}));
+}
+function signup(){
+ S.append(backBtn(),hero('happy','Create your account','Get 100 reward points to start.'));
+ var n=field('n','Full name','text','Alex Morgan','name'),e=field('e','Email','email','you@example.com','email'),ph=field('ph','Mobile number','tel','(555) 123-4567','tel'),p=field('p','Password','password','At least 8 characters','new-password');
+ var m=el('div','meter','<i></i><i></i><i></i><i></i>'),h=el('div','hint','Use 8+ characters with upper and lower case, a number and a symbol.');
+ p.i.oninput=function(){var v=score(p.i.value);[].forEach.call(m.children,function(x,i){x.className=i<v?'on':''});h.textContent=['Use 8+ characters with upper and lower case, a number and a symbol.','Weak','Fair','Good','Strong'][p.i.value?v:0]};
+ var z=field('z','ZIP code','text','94103','postal-code');z.i.inputMode='numeric';
+ var t=el('label','chk','<input type="checkbox"> <span>I agree to the Terms of Use and Privacy Policy.</span>'),tErr=el('div','err');tErr.style.cssText='color:#c0261b;font-size:13px;font-weight:700';
+ var o=el('label','chk','<input type="checkbox" checked> <span>Send me offers and rewards news. Unsubscribe any time.</span>');
+ var s=btn('','Create account',function(){var bad=0;function c(f,m){f.setErr(m);if(m)bad=1}
+  c(n,n.i.value.trim().length<2?'Enter your name.':'');c(e,!ok(e.i.value.trim())?'Enter a valid email.':'');c(ph,e&&ph.i.value.replace(/\D/g,'').length<10?'Enter a 10-digit mobile number.':'');c(p,score(p.i.value)<2||p.i.value.length<8?'Choose a stronger password (8+ characters).':'');c(z,!/^\d{5}$/.test(z.i.value.trim())?'Enter a 5-digit ZIP.':'');
+  tErr.textContent=t.firstChild.checked?'':'Please accept to continue.';if(bad||!t.firstChild.checked)return;name=n.i.value.trim().split(' ')[0];email=e.i.value.trim();go(verify)});
+ S.append(n,e,ph,p,m,h,z,t,tErr,o,s,social(),btn('lnk','I already have an account',function(){go(signin)}));
+}
+function verify(){
+ S.append(backBtn(),hero('happy','Check your phone','We sent a 6-digit code to '+(email||'your email')+'. (Demo: any 6 digits work.)'));
+ var c=el('div','code'),ins=[],err=el('div','err');err.style.cssText='color:#c0261b;font-size:13px;font-weight:700;text-align:center';
+ for(var i=0;i<6;i++)(function(i){var x=el('input');x.maxLength=1;x.inputMode='numeric';x.setAttribute('aria-label','Digit '+(i+1));x.oninput=function(){x.value=x.value.replace(/\D/g,'');if(x.value&&ins[i+1])ins[i+1].focus()};x.onkeydown=function(e){if(e.key=='Backspace'&&!x.value&&ins[i-1])ins[i-1].focus()};ins.push(x);c.append(x)})(i);
+ var rs=btn('lnk','Resend code',function(){rs.textContent='Code sent again';rs.disabled=true});rs.style.alignSelf='center';
+ S.append(c,err,btn('','Verify',function(){if(ins.some(function(x){return !x.value})){err.textContent='Enter all 6 digits.';return}go(success)}),rs);
+}
+function forgot2(){
+ S.append(backBtn(),hero('happy','Reset your password','Enter your email and we will send a reset link.'));
+ var e=field('e','Email','email','you@example.com','email');
+ S.append(e,btn('','Send reset link',function(){if(!ok(e.i.value.trim())){e.setErr('Enter a valid email.');return}email=e.i.value.trim();go(sent)}),btn('lnk','Back to sign in',function(){go(signin)}));
+}
+function sent(){S.append(hero('excited','Check your email','If an account exists for '+email+', a reset link is on its way. It works for 30 minutes.'),btn('','Back to sign in',function(){stack=[];go(signin,false)}),btn('lnk','Resend link',function(){this.textContent='Link sent again'}));}
+function guest(){
+ S.append(backBtn(),hero('happy','Order as a guest','No account needed. We only use this to update you about your order.'));
+ var n=field('n','Name','text','Alex','name'),ph=field('ph','Mobile number','tel','(555) 123-4567','tel');
+ S.append(n,ph,btn('','Continue to menu',function(){var a=n.i.value.trim().length<2,b=ph.i.value.replace(/\D/g,'').length<10;n.setErr(a?'Enter your name.':'');ph.setErr(b?'Enter a 10-digit mobile number.':'');if(a||b)return;name=n.i.value.trim();go(guestDone)}),el('p','small','Create an account later to keep your orders and earn rewards.'));
+}
+function guestDone(){S.append(hero('excited','Hi '+name+'!','You are ready to order as a guest.'),btn('','Start order',function(){go(welcome,false)}),el('p','small','Demo: this would open the menu.'))}
+function success(){
+ S.append(hero('excited','You are in'+(name?', '+name:'')+'!','Your account is ready.'));
+ var r=el('div','reward','<small>Welcome reward</small><b>100 points</b><small>Free fries on your first order</small>');
+ S.append(r,btn('','Start order',function(){stack=[];go(welcome,false)}),btn('ghost','Save my favorite store',function(){this.textContent='Main St saved ✓'}),el('p','small','Demo: this would open the menu.'));
+}
+go(welcome,false);
+});
+</script>

@@ -1,0 +1,1 @@
+Restaurant mobile app screen (iOS and Android) for optional POS integration: three-step connect, item mapping, menu and sold-out sync, order status with retry, failure alerts and sync settings. Prototype only; real connections need a backend and POS vendor API access. Passwords are entered only on the POS provider's own sign-in page.

@@ -1,0 +1,58 @@
+{
+  "slug": "pips",
+  "brand_id": "b0000000-0000-4000-8000-000000000001",
+  "name": "Pip's",
+  "tagline": "Hot food, happy bag.",
+  "bundle_ids": {
+    "customer_ios": "com.pips.order",
+    "customer_android": "com.pips.order",
+    "operator_ios": "com.pips.restaurant",
+    "operator_android": "com.pips.restaurant"
+  },
+  "domains": { "web": "order.pips.test", "deep_link_host": "order.pips.test" },
+  "supabase": {
+    "url": "https://mjuxzellwtompiojnhph.supabase.co",
+    "publishable_key": "sb_publishable_4ZW9mk4Xj5kNl_yQLLHm_Q_JOYnjWlX"
+  },
+  "palette": {
+    "magenta": "#c2107a",
+    "ink": "#2b1a14",
+    "ground": "#fff8ef",
+    "gold": "#ffb703",
+    "plum": "#4a1942"
+  },
+  "fonts": { "display": "Baloo 2", "body": "Nunito Sans" },
+  "mascot": {
+    "name": "Pip",
+    "description": "a cheerful talking takeout paper bag with rosy cheeks and a folded top"
+  },
+  "art_direction": "flat, friendly, rounded vector illustration with soft grain, warm lighting, no text",
+  "menu_art": [
+    { "art_key": "burger", "description": "a double smash burger with melted American cheese" },
+    { "art_key": "chicken", "description": "a crispy fried chicken sandwich with pickles" },
+    { "art_key": "fries", "description": "a red carton of seasoned skin-on fries" },
+    { "art_key": "shake", "description": "a vanilla milkshake with whipped cream and a cherry" },
+    { "art_key": "salad", "description": "a fresh garden salad with cherry tomatoes and almonds" },
+    { "art_key": "bowl", "description": "a grilled chicken rice bowl with black beans and pico" }
+  ],
+  "offers": [
+    { "slug": "smash_combo", "title": "Smash Combo", "description": "burger, fries and shake together" },
+    { "slug": "free_fries", "title": "Free fries on $15+", "description": "a carton of fries with a gift bow" }
+  ],
+  "features": {
+    "guest_checkout": true,
+    "group_ordering": true,
+    "curbside": true,
+    "drive_thru": true,
+    "delivery": false,
+    "gift_cards": true,
+    "wallet_passes": false
+  },
+  "compliance": {
+    "age_gate": false,
+    "sms_disclosure_version": "v2026-11-25",
+    "privacy_policy_url": "https://order.pips.test/privacy",
+    "terms_url": "https://order.pips.test/terms",
+    "support_email": "help@pips.test"
+  }
+}

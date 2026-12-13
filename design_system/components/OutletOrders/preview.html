@@ -1,0 +1,20 @@
+<!-- @dsCard group="Screens" height=520 width=960 subtitle="Kitchen tablet. Tap a button to move an order along." -->
+<link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@700;800&family=Nunito+Sans:wght@600;700;800&display=swap" rel="stylesheet">
+<style>
+.wrap{padding:var(--space-16)}header{display:flex;justify-content:space-between;align-items:center;margin-bottom:var(--space-16)}
+.cols{display:grid;grid-template-columns:repeat(3,1fr);gap:var(--space-12)}.col h2{font-size:18px;margin-bottom:var(--space-8)}
+.t{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius-lg);padding:var(--space-12);margin-bottom:var(--space-12)}
+.top{display:flex;justify-content:space-between}.top b{font:800 24px var(--font-display)}.t ul{margin:var(--space-8) 0;padding-left:18px}.t button{width:100%}
+.late{color:var(--on-magenta);background:var(--magenta);border-radius:var(--radius-pill);padding:2px 10px;align-self:center}
+.t li{list-style:none;display:flex;gap:8px;align-items:center}.t ul{padding:0}.ready button{background:var(--success);color:var(--on-success)}
+</style>
+<div class="wrap"><header><h1>Kitchen · Main St</h1><button class="ghost" id="a" aria-pressed="true">Accepting orders</button></header><div class="cols" id="c"></div></div>
+<script>
+var names=['New','Cooking','Ready'],acts=['Accept','Mark ready','Handed over'];
+var orders=[[42,0,1,['1× Smash Burger','1× Vanilla Shake']],[43,0,0,['2× Chicken Sandwich']],[40,1,11,['1× Seasoned Fries','2× Smash Burger']],[41,1,6,['1× Chicken Sandwich']],[39,2,13,['3× Vanilla Shake']]];
+function draw(){c.innerHTML='';names.forEach(function(nm,s){var col=document.createElement('section');col.className='col'+(s==2?' ready':'');var l=orders.filter(function(o){return o[1]==s});col.innerHTML='<h2>'+nm+' ('+l.length+')</h2>';
+l.forEach(function(o){var t=document.createElement('article');t.className='t';t.innerHTML='<div class="top"><b>#'+o[0]+'</b><span'+(o[2]>10&&s<2?' class="late"':'')+'>'+o[2]+' min</span></div><ul>'+o[3].map(function(i){return'<li>'+Pip.food(/Burger/.test(i)?'burger':/Chicken/.test(i)?'chicken':/Fries/.test(i)?'fries':'shake',34)+i+'</li>'}).join('')+'</ul><button>'+acts[s]+'</button>';
+t.querySelector('button').onclick=function(){if(s<2)o[1]++;else orders.splice(orders.indexOf(o),1);draw()};col.appendChild(t)});c.appendChild(col)})}
+a.onclick=function(){var on=a.getAttribute('aria-pressed')!='true';a.setAttribute('aria-pressed',on);a.textContent=on?'Accepting orders':'Paused'};
+draw();
+</script>

@@ -1,0 +1,1 @@
+Account screens for the customer app, iOS and Android: welcome, sign in, create account, verify code, forgot password, reset link sent, and success with welcome reward. Also guest checkout, Apple and Google buttons, show/hide password, password strength and error messages. Demo only: nothing is sent or stored, any 6-digit code works.

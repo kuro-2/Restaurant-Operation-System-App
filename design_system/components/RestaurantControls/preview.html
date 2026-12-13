@@ -1,0 +1,79 @@
+<!-- @dsCard group="Screens" height=900 subtitle="Rush controls, capacity, sold-out list, refunds, curbside handoff." -->
+<link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@700;800&family=Nunito+Sans:wght@600;700;800&display=swap" rel="stylesheet">
+<style>
+.phone{color:var(--ink)}
+.wrap{padding:var(--space-16)}.pick{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-bottom:var(--space-16)}
+.pick button{min-height:44px;background:var(--surface);color:var(--ink);border:1.5px solid var(--line)}.pick button[aria-pressed=true]{background:var(--magenta);color:var(--on-magenta);border-color:var(--magenta)}
+.pair{display:flex;gap:32px;justify-content:center;flex-wrap:wrap}figure{margin:0;display:grid;gap:var(--space-8);justify-items:center}
+.phone{position:relative;width:372px;height:780px;border:9px solid #111;overflow:hidden;background:var(--ground);display:flex;flex-direction:column}
+.ios{border-radius:52px}.android{border-radius:30px}
+.status{display:flex;justify-content:space-between;align-items:center;padding:8px 22px 0;font-size:13px;height:30px;flex:none}
+.island{width:100px;height:26px;border-radius:20px;background:#111}.hole{width:14px;height:14px;border-radius:50%;background:#111}
+.scr{flex:1;overflow-y:auto;padding:var(--space-8) var(--space-16) var(--space-24);display:flex;flex-direction:column;gap:var(--space-12)}
+.scr h2{font-size:22px}.scr h3{font-size:16px}.sub{margin:0;color:var(--muted);font-size:14px}.small{font-size:12px;color:var(--muted)}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius-lg);padding:var(--space-12);display:grid;gap:8px}
+.line{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.chips{display:flex;flex-wrap:wrap;gap:8px}.chips button{min-height:44px;background:var(--surface);color:var(--ink);border:1.5px solid var(--line);font-size:13px}.chips button[aria-pressed=true]{background:var(--magenta);color:var(--on-magenta);border-color:var(--magenta)}
+.sw{width:52px;height:32px;min-height:32px;border-radius:16px;background:var(--line);padding:0;position:relative;flex:none;color:transparent}.sw:after{content:"";position:absolute;top:3px;left:3px;width:26px;height:26px;border-radius:50%;background:#fff;transition:transform .4s var(--spring)}.sw[aria-checked=true]{background:#1f7a3a}.sw[aria-checked=true]:after{transform:translateX(20px)}
+.banner{border-radius:var(--radius-lg);padding:var(--space-12);font-weight:800}.banner.on{background:#dff3e4;color:#14612d}.banner.off{background:#fde4e1;color:#9c1c12}.banner.warn{background:#fff1cf;color:#6b4a00}
+.bars{display:grid;gap:6px}.bar{display:grid;grid-template-columns:48px 1fr 40px;gap:8px;align-items:center;font-size:13px}.bar i{display:block;height:10px;border-radius:5px;background:var(--line);overflow:hidden}.bar b{display:block;height:100%;background:var(--magenta);transition:width .5s var(--ease-out)}.bar.full b{background:#c0261b}
+.step{display:flex;align-items:center;gap:8px}.step button{width:44px;padding:0;background:var(--surface);color:var(--ink);border:1.5px solid var(--line);font-size:20px}.step output{min-width:36px;text-align:center;font:800 18px var(--font-display)}
+.f{display:grid;gap:4px}.f input{min-height:48px;border:1.5px solid var(--line);border-radius:12px;padding:0 14px;font:600 16px var(--font-body);background:var(--surface);color:var(--ink);box-sizing:border-box;width:100%}.f input:focus{outline:3px solid var(--ink);outline-offset:1px}
+.tag{display:inline-block;font:800 11px var(--font-body);padding:3px 8px;border-radius:10px}.tag.g{background:#dff3e4;color:#14612d}.tag.r{background:#fde4e1;color:#9c1c12}
+.err{color:#c0261b;font-size:13px;font-weight:700}.okk{color:#1f7a3a;font-weight:800}.ghostb{background:var(--surface);color:var(--ink);border:1px solid var(--muted)}
+.home{height:5px;width:134px;border-radius:3px;background:#111;margin:6px auto;flex:none}
+</style>
+<div class="wrap"><div class="pick" id="pick" role="tablist"></div><div class="pair" id="pair"></div></div>
+<script>
+var screens=[['rush','Rush controls'],['cap','Capacity'],['stock','Sold out (86)'],['refund','Refunds'],['hand','Curbside handoff']];
+var cur='rush',ST={open:true,snooze:0,busy:0,cap:8,items:12,curbOnly:false,stock:[['Smash Burger',14],['Crispy Chicken',0],['Seasoned Fries',40],['Vanilla Shake',6],['Garden Salad',9]],q:'',log:[],ref:{sel:{0:1},reason:'',done:false,appr:false},cu:[['Silver Honda, spot 3','1 min ago',0],['Blue Ford F-150','just now',0]]};
+function $$(c){return '$'+(c/100).toFixed(2)}
+function el(t,c,h){var e=document.createElement(t);if(c)e.className=c;if(h!=null)e.innerHTML=h;return e}
+function btn(c,h,fn,l){var b=el('button',c,h);b.type='button';b.onclick=fn;if(l)b.setAttribute('aria-label',l);return b}
+function sw(on,fn,label){var b=btn('sw','',fn,label);b.setAttribute('role','switch');b.setAttribute('aria-checked',on);return b}
+var pickEl=document.getElementById('pick');
+function drawPick(){pickEl.innerHTML='';screens.forEach(function(s){var b=btn('',s[1],function(){cur=s[0];drawPick();renderAll()});b.setAttribute('aria-pressed',cur==s[0]);b.setAttribute('role','tab');pickEl.append(b)})}
+var R={
+rush:function(S,os,r){
+ var paused=!ST.open||ST.snooze;S.append(el('h2','','Rush controls'));
+ S.append(el('div','banner '+(paused?'off':'on'),paused?(ST.snooze?'Paused for '+ST.snooze+' minutes. Customers see "Back soon".':'Online ordering is off.'):'Accepting orders'));
+ var t=el('div','card line','<div><b>Online ordering</b><div class="sub">Customers can place orders</div></div>');t.append(sw(ST.open,function(){ST.open=!ST.open;ST.snooze=0;r()},'Online ordering'));S.append(t);
+ S.append(el('h3','','Snooze'));var s=el('div','chips');[['20 min',20],['40 min',40],['Rest of day',999]].forEach(function(x){var b=btn('',x[0],function(){ST.snooze=ST.snooze==x[1]?0:x[1];r()});b.setAttribute('aria-pressed',ST.snooze==x[1]);s.append(b)});S.append(s);
+ S.append(el('h3','','Busy mode: add to wait time'));var b=el('div','chips');[0,15,30,60].forEach(function(m){var x=btn('',m?'+'+m+' min':'Normal',function(){ST.busy=m;r()});x.setAttribute('aria-pressed',ST.busy==m);b.append(x)});S.append(b);
+ S.append(el('div','card','<span class="small">Customers now see</span><b style="font-size:18px">Ready in about '+(12+ST.busy)+' minutes</b>'),el('p','small','Controls apply right away on the customer app and website.'));
+},
+cap:function(S,os,r){
+ S.append(el('h2','','Capacity'),el('p','sub','Limit orders per 15 minutes so the kitchen keeps up.'));
+ var c=el('div','card');c.innerHTML='<div class="line"><b>Orders per slot</b></div>';var st=el('div','step');st.append(btn('','−',function(){ST.cap=Math.max(2,ST.cap-1);r()},'Fewer orders'),el('output','',ST.cap),btn('','+',function(){ST.cap=Math.min(30,ST.cap+1);r()},'More orders'));c.append(st);S.append(c);
+ var c2=el('div','card');c2.innerHTML='<div class="line"><b>Items per slot</b></div>';var s2=el('div','step');s2.append(btn('','−',function(){ST.items=Math.max(4,ST.items-2);r()},'Fewer items'),el('output','',ST.items),btn('','+',function(){ST.items=Math.min(60,ST.items+2);r()},'More items'));c2.append(s2);S.append(c2);
+ var t=el('div','card line','<div><b>Apply to curbside only</b></div>');t.append(sw(ST.curbOnly,function(){ST.curbOnly=!ST.curbOnly;r()},'Curbside only'));S.append(t);
+ S.append(el('h3','','Next hour'));var b=el('div','bars');[['12:30',5],['12:45',9],['1:00',3],['1:15',7]].forEach(function(x){var full=x[1]>=ST.cap;b.append(el('div','bar'+(full?' full':''),'<span>'+x[0]+'</span><i><b style="width:'+Math.min(100,x[1]/ST.cap*100)+'%"></b></i><span>'+x[1]+'/'+ST.cap+'</span>'))});S.append(b,el('p','small','Full slots show as unavailable to customers.'));
+},
+stock:function(S,os,r){
+ S.append(el('h2','','Sold out (86)'));var f=el('div','f'),i=el('input');i.placeholder='Search items';i.setAttribute('aria-label','Search items');i.value=ST.q;i.oninput=function(){ST.q=i.value;var p=i.selectionStart;r();var n=S.querySelector('input');n.focus();n.setSelectionRange(p,p)};f.append(i);S.append(f);
+ var out=ST.stock.filter(function(x){return x[1]==0});if(out.length)S.append(el('div','banner warn',"86'd now: "+out.map(function(x){return x[0]}).join(', ')));
+ ST.stock.forEach(function(x,idx){if(ST.q&&x[0].toLowerCase().indexOf(ST.q.toLowerCase())<0)return;var c=el('div','card line','<div><b>'+x[0]+'</b><div class="sub">'+(x[1]?x[1]+' left':'<span class="tag r">Sold out</span>')+'</div></div>');var t=btn('ghostb',x[1]?'Mark sold out':'Back in stock',function(){var old=x[1];x[1]=old?0:10;ST.log.unshift(x[0]+(old?' marked sold out':' back in stock'));r()});c.append(t);S.append(c)});
+ if(ST.log.length)S.append(el('p','small','Last change: '+ST.log[0]+'. Customers see it within seconds.'));
+ S.append(el('p','small','Items with stock counts are marked sold out automatically at zero.'));
+},
+refund:function(S,os,r){
+ var items=[['Smash Burger',649],['Seasoned Fries',299],['Vanilla Shake',399]];var d=ST.ref;
+ S.append(el('h2','','Refund order #47'),el('p','sub','Maya R. · paid with card · 12:08'));
+ if(d.done){S.append(el('div','card','<b class="okk">Refund sent</b><span>'+$$(items.reduce(function(a,x,i){return a+(d.sel[i]?x[1]:0)},0))+' returns to the card in 3 to 5 days. Reason logged: '+d.reason+'.</span>'),btn('ghostb','Reset demo',function(){ST.ref={sel:{0:1},reason:'',done:false,appr:false};r()}));return}
+ items.forEach(function(x,i){var c=el('div','card line','<div><b>'+x[0]+'</b></div><span>'+$$(x[1])+'</span>');var b=btn('ghostb',d.sel[i]?'Refund ✓':'Refund',function(){d.sel[i]=!d.sel[i];r()});b.setAttribute('aria-pressed',!!d.sel[i]);c.append(b);S.append(c)});
+ var tot=items.reduce(function(a,x,i){return a+(d.sel[i]?x[1]:0)},0);
+ S.append(el('h3','','Reason (required)'));var c=el('div','chips');['Missing item','Wrong item','Quality issue','Late order'].forEach(function(x){var b=btn('',x,function(){d.reason=x;r()});b.setAttribute('aria-pressed',d.reason==x);c.append(b)});S.append(c);
+ S.append(el('div','line','<b>Refund total</b><b>'+$$(tot)+'</b>'));
+ var need=tot>1000;if(need)S.append(el('div','banner warn','Over $10 needs manager approval.'),d.appr?el('div','okk','Approved by manager (demo)'):btn('ghostb','Manager approves (demo)',function(){d.appr=true;r()}));
+ var go=btn('','Refund '+$$(tot),function(){d.done=true;r()});if(!d.reason||!tot||(need&&!d.appr))go.disabled=true;S.append(go,el('p','small','Every refund is logged with who, when and why.'));
+},
+hand:function(S,os,r){
+ S.append(el('h2','','Curbside'),el('p','sub','Guests who tapped "I am here".'));
+ ST.cu.forEach(function(x,i){var c=el('div','card','<div class="line"><b>#'+(48+i)+' · '+x[0]+'</b><span class="small">'+x[1]+'</span></div>'+(x[2]==2?'<span class="tag g">Handed off</span>':x[2]==1?'<span class="tag g">Bringing out</span>':'<span class="tag r">Waiting</span>'));if(x[2]<2)c.append(btn('',x[2]?'Handed off':'Bringing out',function(){x[2]++;r()}));S.append(c)});
+ if(ST.cu.every(function(x){return x[2]==2}))S.append(el('div','card','<b class="okk">All caught up</b>'),btn('ghostb','Reset demo',function(){ST.cu.forEach(function(x){x[2]=0});r()}));
+ S.append(el('p','small','A chime plays when a guest checks in. The customer sees "We are bringing it out".'));
+}};
+var phones=[];['ios','android'].forEach(function(os){var f=el('figure','','<figcaption>'+(os=='ios'?'iOS':'Android')+'</figcaption><div class="phone '+os+'" data-theme="light"><div class="status"><span>9:41</span><span class="'+(os=='ios'?'island':'hole')+'"></span><span>5G</span></div><div class="scr" role="main"></div><div class="home"></div></div>');document.getElementById('pair').append(f);phones.push([f.querySelector('.scr'),os])});
+var last=null;function renderAll(){phones.forEach(function(p){var S=p[0],y=S.scrollTop,same=last==cur;S.innerHTML='';R[cur](S,p[1],renderAll);S.classList.remove('enter');if(!same){void S.offsetWidth;S.classList.add('enter');S.scrollTop=0}else S.scrollTop=y});last=cur}
+drawPick();renderAll();
+</script>
