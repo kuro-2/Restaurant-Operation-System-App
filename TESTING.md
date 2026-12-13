@@ -5,7 +5,7 @@ There are two apps and one shared backend:
 | App | Who uses it | Android | iPhone (no Mac needed) |
 |---|---|---|---|
 | **Pip's** (`apps/customer_mobile`) | Customers: order, track, rewards | APK | **https://kuro-2.github.io/Restaurant-Operation-System-App/** in Safari, or TestFlight |
-| **Pip's Restaurant** (`apps/operator_mobile`) | Crew/manager/HQ: kitchen board, rush controls, menu, refunds, POS, branding | APK | Web app (PWA) or TestFlight |
+| **Pip's Restaurant** (`apps/operator_mobile`) | Crew/manager/HQ: kitchen board, rush controls, menu, refunds, POS, branding | APK | **https://kuro-2.github.io/Restaurant-Operation-System-App/restaurant/** in Safari, or TestFlight |
 
 Both talk to the live Supabase project `mjuxzellwtompiojnhph`. It already has the full schema, security rules and demo data.
 Orders, points, refunds and so on are real rows in that database. Payments and the Toast POS are **simulated**; see section 6.
@@ -76,19 +76,21 @@ cd D:\qsr-platform\apps\customer_mobile; D:\dev\flutter\bin\flutter.bat build ap
 
 Apple only lets you install native apps through Xcode on a Mac or through TestFlight. This PC has no Mac, so there are three ways to test.
 
-### Option A: the hosted customer app (easiest, works anywhere)
+### Option A: the hosted web apps (easiest, works anywhere)
 
-The customer app is published on GitHub Pages: **https://kuro-2.github.io/Restaurant-Operation-System-App/**
+Both apps are published on GitHub Pages:
+- Pip's (customer): **https://kuro-2.github.io/Restaurant-Operation-System-App/**
+- Pip's Restaurant: **https://kuro-2.github.io/Restaurant-Operation-System-App/restaurant/**
 
-1. On the iPhone, open that link in **Safari**.
-2. Tap Share → **Add to Home Screen**. It then opens full-screen like a normal app.
+1. On the iPhone, open a link in **Safari**.
+2. Tap Share → **Add to Home Screen**. It then opens full-screen like a normal app. Add both if you want both.
 
-The site only has the customer app. To republish it after a change, run:
+The two apps keep separate sign-ins even though they share one web address, so a staff sign-in never shows up in the customer app.
+
+To republish both after a change, run:
 ```powershell
 D:\qsr-platform\tools\deploy_pages.ps1
 ```
-The restaurant app is not hosted. iPhone users can use it over Wi-Fi (Option B) or TestFlight (Option C).
-
 ### Option B: web apps over Wi-Fi (free, both apps)
 
 This is the same Flutter code, compiled for the web.

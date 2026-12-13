@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 /// Build-time configuration. Override per brand / environment with
@@ -14,13 +15,20 @@ class QsrConfig {
 
   /// Initializes Supabase once. Every request carries `x-brand-id` so anonymous
   /// catalog reads are tenant-scoped by RLS (`app.current_brand_id()`).
-  static Future<void> init({String? brandId}) async {
+  ///
+  /// [webSessionKey] gives this app its own sign-in slot in browser storage. On the web
+  /// both apps can be served from one address (GitHub Pages), and by default they would
+  /// share the same saved session. Phones keep each app's storage apart already.
+  static Future<void> init({String? brandId, String? webSessionKey}) async {
     if (_ready) return;
     await Supabase.initialize(
       url: supabaseUrl,
       publishableKey: publishableKey,
       headers: {'x-brand-id': brandId ?? QsrConfig.brandId},
-      authOptions: const FlutterAuthClientOptions(authFlowType: AuthFlowType.pkce),
+      authOptions: FlutterAuthClientOptions(
+        authFlowType: AuthFlowType.pkce,
+        localStorage: kIsWeb && webSessionKey != null ? SharedPreferencesLocalStorage(persistSessionKey: webSessionKey) : null,
+      ),
     );
     _ready = true;
   }

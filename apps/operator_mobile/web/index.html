@@ -52,6 +52,18 @@
   </style>
 </head>
 <body>
+  <script>
+    // When both apps are hosted on one web address, Supabase's tab-to-tab sign-in sync
+    // (a BroadcastChannel named after the project) would pass a staff sign-in to an open
+    // customer tab. Give this app its own channel so the two stay separate.
+    (function () {
+      var BC = window.BroadcastChannel;
+      if (!BC) return;
+      window.BroadcastChannel = class extends BC {
+        constructor(name) { super(String(name).indexOf('sb-') === 0 ? name + '-restaurant' : name); }
+      };
+    })();
+  </script>
   <div id="pip-splash" role="img" aria-label="Loading"><img src="icons/splash.png" alt=""></div>
   <script>window.addEventListener("flutter-first-frame", function () { var e = document.getElementById("pip-splash"); if (e) e.remove(); });</script>
   <!--

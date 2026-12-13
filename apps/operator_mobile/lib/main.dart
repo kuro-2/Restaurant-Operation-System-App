@@ -16,7 +16,8 @@ import 'widgets.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final prefs = await SharedPreferences.getInstance();
-  await QsrConfig.init();
+  // Separate from the customer app's session when both are hosted on one web address.
+  await QsrConfig.init(webSessionKey: 'sb-pips-restaurant-auth-token');
   runApp(ProviderScope(overrides: [prefsProvider.overrideWithValue(prefs)], child: const RestaurantApp()));
 }
 
