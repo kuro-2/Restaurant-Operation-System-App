@@ -17,6 +17,7 @@ A quick-service restaurant platform built from the *QSR Platform Master Implemen
   - Stock and 86, price overrides and POS mapping.
   - Offers with HQ approval and loyalty rules.
   - Refunds with role limits (card and Toast refunds run together), guest issues and member points.
+  - Sales & settlement reports (totals, breakdowns, best sellers, period close-out with royalty and ad fund).
   - POS health, a brand theme studio with a WCAG 2.2 AA gate, and a training store.
 - **Backend: Supabase.** It has 51 tables, all with forced row-level security and per-brand isolation. Business logic is written as Postgres RPCs; the plan's API layer is implemented as `SECURITY DEFINER` functions. Realtime is enabled. There are Edge Functions for the Toast webhook and loyalty.
 
@@ -30,13 +31,14 @@ packages/toast_modifier_engine  modifier validation/pricing (mirrors SQL app.eva
 packages/payment_port     PaymentGatewayPort + MockPaymentAdapter
 packages/api_contracts    typed Supabase client used by both apps
 supabase/migrations       schema, RLS, engines, customer + operator RPCs     supabase/seed.sql  demo data
-supabase/tests            47 SQL functional + security checks (rolled back)
+supabase/tests            49 SQL functional + security checks (rolled back)
 supabase/functions        toast-webhook, toast-loyalty (Deno) + HMAC verifier tests
 services/core_api         Toast token cache + modifier-graph rules (TypeScript, node:test)
 services/realtime_edge    optional Go webhook ingress
 white_label/brands/pilot_brand  brand config, deep-link files, store listing
 design_system/            the approved design system (read-only)
 tools/dev_server          tiny static server to open the web builds from a phone on Wi-Fi
+packages/design_tokens_kit/tool/render_app_icons_test.dart  regenerates both apps' icons + splash from the Pip SVG
 ```
 
 ## Build

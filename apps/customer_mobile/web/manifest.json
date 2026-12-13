@@ -3,7 +3,7 @@
     "short_name": "Pip's",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#1C1210",
+    "background_color": "#FFEBD9",
     "theme_color": "#C8197A",
     "description": "Order ahead from Pip's.",
     "orientation": "portrait-primary",

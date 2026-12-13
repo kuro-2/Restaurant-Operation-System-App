@@ -187,13 +187,27 @@ class _MenuScreenState extends ConsumerState<MenuScreen> {
           else
             SliverPadding(
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-              sliver: SliverList.separated(
-                itemCount: items.length + 1,
-                separatorBuilder: (_, _) => const SizedBox(height: 12),
-                itemBuilder: (context, i) => i == items.length
-                    ? const Padding(padding: EdgeInsets.only(top: 8), child: DietLegend())
-                    : ItemCard(item: items[i], boot: boot, favorite: favorites.contains(items[i].id), goodFit: avoid.isNotEmpty && items[i].fitsAllergies(avoid)),
-              ),
+              // One column on phones; 2 or 3 columns on tablets / desktop browsers.
+              sliver: SliverLayoutBuilder(builder: (context, c) {
+                final cols = c.crossAxisExtent >= 1060 ? 3 : c.crossAxisExtent >= 680 ? 2 : 1;
+                final rows = (items.length / cols).ceil();
+                Widget card(int i) => ItemCard(
+                    item: items[i], boot: boot, favorite: favorites.contains(items[i].id), goodFit: avoid.isNotEmpty && items[i].fitsAllergies(avoid));
+                return SliverList.separated(
+                  itemCount: rows + 1,
+                  separatorBuilder: (_, _) => const SizedBox(height: 12),
+                  itemBuilder: (context, r) {
+                    if (r == rows) return const Padding(padding: EdgeInsets.only(top: 8), child: DietLegend());
+                    if (cols == 1) return card(r);
+                    return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      for (var k = 0; k < cols; k++) ...[
+                        if (k > 0) const SizedBox(width: 12),
+                        Expanded(child: r * cols + k < items.length ? card(r * cols + k) : const SizedBox.shrink()),
+                      ],
+                    ]);
+                  },
+                );
+              }),
             ),
         ]),
       ),

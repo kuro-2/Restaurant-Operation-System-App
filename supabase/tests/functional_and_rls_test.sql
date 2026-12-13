@@ -113,7 +113,10 @@ select pg_temp.ok(((:'morder')::jsonb ->> 'discount_cents')::int > 0, 'PIP10 dis
 select pg_temp.ok(exists (select 1 from jsonb_array_elements((:'morder')::jsonb -> 'items') i where (i ->> 'is_reward')::boolean), 'reward item on order');
 select pg_temp.ok((select count(*) from loyalty_ledger_entries where idempotency_key in ('hold:' || ((:'morder')::jsonb ->> 'id'), 'commit:' || ((:'morder')::jsonb ->> 'id'))) = 2,
   'loyalty HOLD_RESERVE then REDEEM_COMMIT');
-select pg_temp.ok(:alex_visible_orders = 1, 'member sees only own orders (' || :alex_visible_orders || ')');
+select count(*) as alex_real_orders from orders o join customers c on c.id = o.customer_id
+ where c.auth_user_id = 'a0000000-0000-4000-8000-000000000010' \gset
+select pg_temp.ok(:alex_visible_orders = :alex_real_orders and (select count(*) from orders) > :alex_real_orders,
+  'member sees only own orders (' || :alex_visible_orders || ' of ' || (select count(*) from orders) || ')');
 select pg_temp.ok(:alex_visible_customers = 1, 'member sees only own customer row');
 
 \echo '--- 5. new sign-up gets profile, loyalty account and 100 pt bonus'
@@ -168,7 +171,8 @@ reset role;
 select pg_temp.ok(:'s3' = 'COMPLETED', 'manager completes order');
 select pg_temp.ok(jsonb_array_length((:'menu')::jsonb -> 'items') = 13 and jsonb_array_length((:'menu')::jsonb -> 'promos') = 8, 'op_menu returns items + promos');
 select pg_temp.ok((:'admin')::jsonb ? 'capacity' and (:'tickets')::jsonb ? 'refunds', 'store admin + tickets load');
-select pg_temp.ok(jsonb_array_length((:'hist')::jsonb) = 1, 'history shows completed order');
+select pg_temp.ok(exists (select 1 from jsonb_array_elements((:'hist')::jsonb) h
+   where h ->> 'id' = (select id::text from orders where idempotency_key = 'test-alex-1')), 'history shows completed order');
 select pg_temp.ok((select loyalty_points_earned from orders where idempotency_key = 'test-alex-1') > 0, 'points earned on completion');
 select pg_temp.ok((select count(*) from order_refunds_and_disputes where order_id = ((:'morder')::jsonb ->> 'id')::uuid) = 1, 'dual refund row created');
 select pg_temp.ok((select stock_status from catalog_item_overlays where store_id = 'c0000000-0000-4000-8000-000000000001'
@@ -227,6 +231,23 @@ set local role authenticated;
 select public.report_order_issue(((:'morder')::jsonb ->> 'id')::uuid, 'MISSING_ITEM', 'No shake') as issue \gset
 reset role;
 select pg_temp.ok((:'issue')::jsonb is not null, 'issue report accepted: ' || (:'issue')::jsonb::text);
+
+\echo '--- 11. sales report: manager sees totals, shift lead is refused'
+select pg_temp.as_user('a0000000-0000-4000-8000-000000000002');
+set local role authenticated;
+select public.op_sales_report('c0000000-0000-4000-8000-000000000001', current_date - 1, current_date + 1) as rep \gset
+reset role;
+select pg_temp.ok(((:'rep')::jsonb #>> '{totals,orders}')::int >= 1 and jsonb_typeof((:'rep')::jsonb -> 'top_items') = 'array', 'manager sales report includes today''s orders');
+select pg_temp.as_user('a0000000-0000-4000-8000-000000000003');
+set local role authenticated;
+do $$ begin
+  perform public.op_sales_report('c0000000-0000-4000-8000-000000000001', current_date - 1, current_date);
+  raise exception 'shift lead should not see the sales report';
+exception when others then
+  if sqlerrm not like 'FORBIDDEN%' then raise; end if;
+end $$;
+reset role;
+select pg_temp.ok(true, 'shift lead refused the sales report');
 
 \echo 'ALL CHECKS PASSED'
 rollback;

@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../state.dart';
 import '../widgets.dart';
 import 'orders.dart';
+import 'reports.dart';
 
 class MoreTab extends ConsumerWidget {
   const MoreTab({super.key});
@@ -30,6 +31,8 @@ class MoreTab extends ConsumerWidget {
           ListTile(leading: const Icon(Icons.storefront_outlined), title: const Text('Store settings & team'), onTap: () => open(const StoreSettingsScreen())),
         if (ctx.isHq)
           ListTile(leading: const Icon(Icons.palette_outlined), title: const Text('Brand theme studio'), subtitle: const Text('Colors, corners, mascot · WCAG check before publish'), onTap: () => open(const ThemeStudio())),
+        if (ctx.atLeast('STORE_MANAGER'))
+          ListTile(leading: const Icon(Icons.bar_chart), title: const Text('Sales & settlement'), subtitle: const Text('Totals, best sellers, payments, close out a period'), onTap: () => open(const ReportsScreen())),
         if (ctx.atLeast('STORE_MANAGER'))
           ListTile(leading: const Icon(Icons.card_giftcard), title: const Text('Sell a gift card'), onTap: () => _giftCard(context, ref)),
         if (count > 1)

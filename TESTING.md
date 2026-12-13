@@ -172,11 +172,18 @@ Use one phone as the **customer** (Pip's) and the other as the **restaurant** (P
 2. Phone 2: join with that code, add items from the menu, come back to the group screen and tap **Send my items**. The host also adds their own items and taps **Send my items**.
 3. Phone 1: the host sees both people. Tap **Lock group & check out**. Everyone's items end up in one bag and the host pays once.
 
+**I2. Sales & settlement (manager or HQ)**
+1. Restaurant (`manager@pips.test`): More → **Sales & settlement**. Pick *Today*, *7 days*, *This month* or your own dates. You see net sales, orders, average ticket, refunds, money breakdown, sales by day, order type, payment method and best sellers. These match the orders you placed.
+2. Tap **Close out these dates**. A settlement appears with royalty 5% and ad fund 3% of the net. Doing it again for the same dates updates the same record.
+3. Sign in as `lead@pips.test`. The Sales & settlement entry isn't there, because it is manager-only and the server also refuses it.
+
 **J. Isolation, privacy, extras**
 1. Sign in to the restaurant app as `owner@burgerbros.test`. It shows only Burger Bros. No Pip's orders, customers or stores are visible.
 2. Customer: Me → Privacy & data → **Delete my account**. The account is anonymized and you're signed out. Ledgers are kept without your name.
 3. **Ask Pip** (the bag icon on the menu): try "something vegan", "under $7", "no dairy" and "spicy".
-4. Accessibility: turn on VoiceOver or TalkBack and larger text. Buttons are announced and the layouts reflow. With Reduce Motion on, Pip stops bouncing and text appears instantly.
+4. Tablet or desktop browser: open the customer web app in a wide window or on an iPad. The tabs move to a side rail, the menu shows 2–3 columns, and other screens stay at a comfortable reading width.
+5. App icon and splash: Pip appears on the home screen icon and on the launch screen on both phones (pink bag for the customer app, dark background with steam for the restaurant app).
+6. Accessibility: turn on VoiceOver or TalkBack and larger text. Buttons are announced and the layouts reflow. With Reduce Motion on, Pip stops bouncing and text appears instantly.
 
 ---
 
@@ -197,7 +204,7 @@ cd D:\qsr-platform\services\realtime_edge; go test ./...
 ```powershell
 cd D:\qsr-platform\supabase\functions\_shared; D:\dev\deno\deno.exe test
 ```
-The 47 database checks run against the live database inside a transaction that is always rolled back:
+The 49 database checks run against the live database inside a transaction that is always rolled back:
 ```powershell
 psql "postgresql://postgres:<password>@db.mjuxzellwtompiojnhph.supabase.co:5432/postgres?sslmode=require" -v ON_ERROR_STOP=1 -f D:\qsr-platform\supabase\tests\functional_and_rls_test.sql
 ```

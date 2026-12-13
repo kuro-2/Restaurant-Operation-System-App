@@ -4,26 +4,68 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../state/providers.dart';
+import '../../widgets/readable.dart';
 
 class HomeShell extends ConsumerWidget {
   const HomeShell({super.key, required this.shell});
   final StatefulNavigationShell shell;
 
+  static const _tabs = [
+    (Icons.restaurant_menu_outlined, Icons.restaurant_menu, 'Menu'),
+    (Icons.receipt_long_outlined, Icons.receipt_long, 'Orders'),
+    (Icons.card_giftcard_outlined, Icons.card_giftcard, 'Rewards'),
+    (Icons.person_outline, Icons.person, 'Me'),
+  ];
+
+  void _go(int i) => shell.goBranch(i, initialLocation: i == shell.currentIndex);
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final cart = ref.watch(cartProvider);
+    final showBag = !cart.isEmpty && shell.currentIndex == 0;
+    if (isWide(context)) {
+      // Tablet / desktop: side rail, content centered (menu gets a wider grid).
+      final maxWidth = shell.currentIndex == 0 ? 1200.0 : kReadableWidth;
+      return Scaffold(
+        body: SafeArea(
+          right: false,
+          child: Row(children: [
+            NavigationRail(
+              selectedIndex: shell.currentIndex,
+              onDestinationSelected: _go,
+              labelType: NavigationRailLabelType.all,
+              leading: const Padding(padding: EdgeInsets.symmetric(vertical: 12), child: PipMascot(size: 44, animate: false)),
+              destinations: [
+                for (final (icon, selected, label) in _tabs)
+                  NavigationRailDestination(icon: Icon(icon), selectedIcon: Icon(selected), label: Text(label)),
+              ],
+            ),
+            const VerticalDivider(width: 1),
+            Expanded(
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: maxWidth),
+                  child: Column(children: [
+                    Expanded(child: shell),
+                    if (showBag) const Padding(padding: EdgeInsets.only(top: 8), child: BagBar()),
+                  ]),
+                ),
+              ),
+            ),
+          ]),
+        ),
+      );
+    }
     return Scaffold(
       body: shell,
       bottomNavigationBar: Column(mainAxisSize: MainAxisSize.min, children: [
-        if (!cart.isEmpty && shell.currentIndex == 0) const BagBar(),
+        if (showBag) const BagBar(),
         NavigationBar(
           selectedIndex: shell.currentIndex,
-          onDestinationSelected: (i) => shell.goBranch(i, initialLocation: i == shell.currentIndex),
-          destinations: const [
-            NavigationDestination(icon: Icon(Icons.restaurant_menu_outlined), selectedIcon: Icon(Icons.restaurant_menu), label: 'Menu'),
-            NavigationDestination(icon: Icon(Icons.receipt_long_outlined), selectedIcon: Icon(Icons.receipt_long), label: 'Orders'),
-            NavigationDestination(icon: Icon(Icons.card_giftcard_outlined), selectedIcon: Icon(Icons.card_giftcard), label: 'Rewards'),
-            NavigationDestination(icon: Icon(Icons.person_outline), selectedIcon: Icon(Icons.person), label: 'Me'),
+          onDestinationSelected: _go,
+          destinations: [
+            for (final (icon, selected, label) in _tabs)
+              NavigationDestination(icon: Icon(icon), selectedIcon: Icon(selected), label: label),
           ],
         ),
       ]),

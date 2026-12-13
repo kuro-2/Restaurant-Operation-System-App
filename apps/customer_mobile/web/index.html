@@ -43,8 +43,17 @@
 
   <title>Pip's</title>
   <link rel="manifest" href="manifest.json">
+  <style>
+    html, body { margin: 0; height: 100%; background: #FFEBD9; }
+    #pip-splash { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: #FFEBD9; z-index: 0; }
+    #pip-splash img { width: 128px; height: 128px; }
+    @media (prefers-reduced-motion: no-preference) { #pip-splash img { animation: pip-bob 1.6s ease-in-out infinite alternate; } }
+    @keyframes pip-bob { to { transform: translateY(-6px); } }
+  </style>
 </head>
 <body>
+  <div id="pip-splash" role="img" aria-label="Loading"><img src="icons/splash.png" alt=""></div>
+  <script>window.addEventListener("flutter-first-frame", function () { var e = document.getElementById("pip-splash"); if (e) e.remove(); });</script>
   <!--
     You can customize the "flutter_bootstrap.js" script.
     This is useful to provide a custom configuration to the Flutter loader

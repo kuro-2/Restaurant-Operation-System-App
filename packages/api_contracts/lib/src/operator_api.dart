@@ -90,6 +90,13 @@ class OperatorApi {
         'p_start': start.toUtc().toIso8601String(),
         'p_end': end.toUtc().toIso8601String(),
       });
+  Future<Json> salesReport(String storeId, DateTime from, DateTime to) => _obj('op_sales_report', {
+        'p_store_id': storeId,
+        'p_from': _date(from),
+        'p_to': _date(to),
+      });
+  static String _date(DateTime d) =>
+      '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
   Future<Json> issueGiftCard(String storeId, int amountCents) =>
       _obj('op_issue_gift_card', {'p_store_id': storeId, 'p_amount_cents': amountCents});
 

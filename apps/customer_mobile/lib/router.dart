@@ -13,6 +13,7 @@ import 'features/orders/orders_screen.dart';
 import 'features/profile/profile_screen.dart';
 import 'features/rewards/rewards_screen.dart';
 import 'state/providers.dart';
+import 'widgets/readable.dart';
 
 const _openRoutes = {'/welcome', '/signin', '/signup', '/verify', '/forgot', '/guest'};
 
@@ -38,13 +39,13 @@ final routerProvider = Provider<GoRouter>((ref) {
       return null;
     },
     routes: [
-      GoRoute(path: '/welcome', builder: (_, _) => const WelcomeScreen()),
-      GoRoute(path: '/signin', builder: (_, _) => const SignInScreen()),
-      GoRoute(path: '/signup', builder: (_, _) => const SignUpScreen()),
-      GoRoute(path: '/verify', builder: (_, s) => VerifyScreen(email: s.uri.queryParameters['email'] ?? '')),
-      GoRoute(path: '/forgot', builder: (_, _) => const ForgotScreen()),
-      GoRoute(path: '/guest', builder: (_, s) => GuestScreen(next: s.uri.queryParameters['next'])),
-      GoRoute(path: '/hello', builder: (_, s) => WelcomeAboardScreen(points: int.tryParse(s.uri.queryParameters['points'] ?? '') ?? 100)),
+      GoRoute(path: '/welcome', builder: (_, _) => const Readable(child: WelcomeScreen())),
+      GoRoute(path: '/signin', builder: (_, _) => const Readable(child: SignInScreen())),
+      GoRoute(path: '/signup', builder: (_, _) => const Readable(child: SignUpScreen())),
+      GoRoute(path: '/verify', builder: (_, s) => Readable(child: VerifyScreen(email: s.uri.queryParameters['email'] ?? ''))),
+      GoRoute(path: '/forgot', builder: (_, _) => const Readable(child: ForgotScreen())),
+      GoRoute(path: '/guest', builder: (_, s) => Readable(child: GuestScreen(next: s.uri.queryParameters['next']))),
+      GoRoute(path: '/hello', builder: (_, s) => Readable(child: WelcomeAboardScreen(points: int.tryParse(s.uri.queryParameters['points'] ?? '') ?? 100))),
       StatefulShellRoute.indexedStack(
         builder: (_, _, shell) => HomeShell(shell: shell),
         branches: [
@@ -54,11 +55,11 @@ final routerProvider = Provider<GoRouter>((ref) {
           StatefulShellBranch(routes: [GoRoute(path: '/profile', builder: (_, _) => const ProfileScreen())]),
         ],
       ),
-      GoRoute(path: '/bag', builder: (_, _) => const BagScreen()),
-      GoRoute(path: '/order/:id', builder: (_, s) => TrackingScreen(orderId: s.pathParameters['id']!)),
-      GoRoute(path: '/group', builder: (_, s) => GroupScreen(joinCode: s.uri.queryParameters['code'])),
-      GoRoute(path: '/ask', builder: (_, _) => const AskPipScreen()),
-      GoRoute(path: '/privacy', builder: (_, _) => const PrivacyScreen()),
+      GoRoute(path: '/bag', builder: (_, _) => const Readable(child: BagScreen())),
+      GoRoute(path: '/order/:id', builder: (_, s) => Readable(child: TrackingScreen(orderId: s.pathParameters['id']!))),
+      GoRoute(path: '/group', builder: (_, s) => Readable(child: GroupScreen(joinCode: s.uri.queryParameters['code']))),
+      GoRoute(path: '/ask', builder: (_, _) => const Readable(child: AskPipScreen())),
+      GoRoute(path: '/privacy', builder: (_, _) => const Readable(child: PrivacyScreen())),
     ],
   );
 });
