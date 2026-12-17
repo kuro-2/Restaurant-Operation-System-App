@@ -2,15 +2,15 @@
 
 A quick-service restaurant platform built from the *QSR Platform Master Implementation Plan*, using the approved Pip's design system.
 
-- **Pip's** (`apps/customer_mobile`) is the customer app for iOS, Android and Web. Features:
-  - Guest checkout or member accounts.
-  - Menu with nested modifiers and Toast-style pricing.
-  - Allergy "good fit" filter, favorites and search.
-  - Offers carousel, free-item meter and upsell.
-  - Promo codes, rewards, tips, gift cards and a mock wallet.
-  - ASAP or scheduled pickup with slot capacity, plus curbside "I'm here".
-  - Live order tracking and "Something wrong?" make-goods.
-  - Re-order, group orders, Ask Pip, a privacy center with account deletion, and light/dark mode.
+- **Prime Concepts Detroit** (`apps/customer_mobile`) is the customer app for iOS, Android and Web, built from the PCD design. Features:
+  - Home reel of the restaurants, Reserve and My Reservations (add to calendar, cancel, "I've arrived").
+  - Carry out and delivery with live status, gift cards, and nutrition on menus.
+  - The Cut, the members-only club: sign-in, member card, points gauge, benefits and table card.
+  - Wallet: dining check, flip card with member code, Scan Receipt to Pay, credits and gift cards.
+  - Member Profile with family, dietary needs and preferences; guest versions of The Cut, Wallet and Profile.
+  - Prima the concierge, The Edit (stories, specials, careers), The Cut. Socials RSVP and Private Events inquiries.
+  - All PCD data is demo data kept on the device. Sign in on The Cut with the prefilled email for the Diamond member, or any other email for a guest.
+  - The previous Pip's ordering app (Supabase-backed) is kept in `lib/pips_main.dart`: `flutter run -t lib/pips_main.dart`.
 - **Pip's Restaurant** (`apps/operator_mobile`) is the crew/manager/HQ app. Features:
   - Realtime kitchen board (New → Cooking → Ready) and a POS rescue queue.
   - Rush controls: pause, busy +15/30/60, and slot capacity.

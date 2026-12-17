@@ -4,7 +4,7 @@ There are two apps and one shared backend:
 
 | App | Who uses it | Android | iPhone (no Mac needed) |
 |---|---|---|---|
-| **Pip's** (`apps/customer_mobile`) | Customers: order, track, rewards | APK | **https://kuro-2.github.io/Restaurant-Operation-System-App/** in Safari, or TestFlight |
+| **Prime Concepts Detroit** (`apps/customer_mobile`) | Customers: reserve, order, The Cut, wallet, concierge (demo data on the device) | APK | **https://kuro-2.github.io/Restaurant-Operation-System-App/** in Safari, or TestFlight |
 | **Pip's Restaurant** (`apps/operator_mobile`) | Crew/manager/HQ: kitchen board, rush controls, menu, refunds, POS, branding | APK | **https://kuro-2.github.io/Restaurant-Operation-System-App/restaurant/** in Safari, or TestFlight |
 
 Both talk to the live Supabase project `mjuxzellwtompiojnhph`. It already has the full schema, security rules and demo data.
@@ -50,7 +50,7 @@ Give `hq@pips.test` only to people you trust: it can change brand colours, offer
 
 The built APKs are on this PC:
 
-- `D:\qsr-platform\apps\customer_mobile\build\app\outputs\flutter-apk\app-release.apk` is the customer app (**Pip's**).
+- `D:\qsr-platform\apps\customer_mobile\build\app\outputs\flutter-apk\app-release.apk` is the customer app (**Prime Concepts Detroit**). On The Cut, sign in with the prefilled email for the Diamond member, or any other email for a guest. The `alex@pips.test` account belongs to the previous Pip's app (`lib/pips_main.dart`).
 - `D:\qsr-platform\apps\operator_mobile\build\app\outputs\flutter-apk\app-release.apk` is the restaurant app (**Pip's Restaurant**).
 
 To install:
