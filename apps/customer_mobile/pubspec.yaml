@@ -1,5 +1,5 @@
 name: customer_mobile
-description: "Pip's customer ordering app (guest + member)."
+description: Prime Concepts Detroit customer app (reserve, order, The Cut, The Edit, wallet). The previous Pip's app is in lib/pips_main.dart.
 publish_to: 'none'
 version: 1.0.0+1
 resolution: workspace
@@ -22,6 +22,10 @@ dependencies:
   api_contracts: any
   toast_modifier_engine: any
   payment_port: any
+  google_fonts: ^9.0.0
+  video_player: ^2.14.1
+  flutter_svg: ^2.5.1
+  url_launcher: ^6.3.3
 
 dev_dependencies:
   flutter_test:
@@ -30,3 +34,5 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/pcd/
