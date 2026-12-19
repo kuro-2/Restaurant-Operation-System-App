@@ -23,9 +23,12 @@ dependencies:
   toast_modifier_engine: any
   payment_port: any
   google_fonts: ^9.0.0
+  brand_kit: any
+  concierge_engine: any
   video_player: ^2.14.1
   flutter_svg: ^2.5.1
   url_launcher: ^6.3.3
+  http: ^1.2.0
 
 dev_dependencies:
   flutter_test:

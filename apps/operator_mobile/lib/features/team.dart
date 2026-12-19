@@ -4,9 +4,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../pcd.dart';
 import '../state.dart';
 import '../widgets.dart';
 import 'menu_setup.dart' show confirm;
+import 'sign_in.dart' show PcdVideoBackdrop, glassField;
 
 const _dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
@@ -23,7 +25,7 @@ class TeamSection extends ConsumerWidget {
       final members = asJsonList(team['members']);
       final canAdd = asStrings(team['can_add']);
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        QsrSectionTitle('Team', action: canAdd.isEmpty ? null : 'Add', onAction: () => _invite(context, ref, canAdd)),
+        SectionTitle('Team', action: canAdd.isEmpty ? null : 'Add', onAction: () => _invite(context, ref, canAdd)),
         if (canAdd.isNotEmpty) Text('Add someone, then give them the invite code. They create their account in this app with the same email.', style: tt.bodySmall),
         for (final m in members)
           ListTile(
@@ -215,7 +217,7 @@ class _HoursEditorState extends ConsumerState<HoursEditor> {
   Widget build(BuildContext context) {
     final tt = Theme.of(context).textTheme;
     return Scaffold(
-      appBar: AppBar(title: const Text('Opening hours')),
+      appBar: AppBar(title: const PcdTitle('Opening hours')),
       bottomNavigationBar: SafeArea(
         child: Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 12), child: FilledButton(onPressed: _saving ? null : _save, child: const Text('Save hours'))),
       ),
@@ -353,37 +355,38 @@ class _JoinTeamScreenState extends ConsumerState<JoinTeamScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final tt = Theme.of(context).textTheme;
     final email = ref.read(opApiProvider).currentUser?.email ?? '';
-    return Scaffold(
-      body: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 440),
-            child: ListView(shrinkWrap: true, padding: const EdgeInsets.all(24), children: [
-              const Center(child: PipMascot(mood: PipMood.happy, size: 90)),
-              const SizedBox(height: 12),
-              Text('Join your restaurant team', style: tt.headlineSmall, textAlign: TextAlign.center),
+    return PcdVideoBackdrop(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              const Center(child: PcdLogo(height: 30)),
+              const Spacer(),
+              const SizedBox(height: 40),
+              const Kicker('Invite code', color: C.mute),
+              const SizedBox(height: 10),
+              const PcdTitle('Join your team', size: 34),
               const SizedBox(height: 8),
-              Text('Signed in as $email. This account isn\'t on a team yet. Enter the invite code from your manager.',
-                  style: tt.bodyMedium, textAlign: TextAlign.center),
-              const SizedBox(height: 16),
+              Text('Signed in as $email. This account isn\'t on a team yet. Enter the invite code from your manager.', style: ts(14, c: C.mute, h: 1.5)),
+              const SizedBox(height: 24),
               TextField(
                 controller: _code,
                 textCapitalization: TextCapitalization.characters,
                 textAlign: TextAlign.center,
-                style: tt.headlineSmall?.copyWith(letterSpacing: 2),
+                style: ts(22, w: w6, c: C.ink, ls: 3),
                 maxLength: 9,
-                decoration: const InputDecoration(labelText: 'Invite code', hintText: 'ABCD-2345', counterText: ''),
+                decoration: glassField('Invite code').copyWith(hintText: 'ABCD-2345', counterText: '', hintStyle: ts(20, c: C.faint, ls: 2)),
                 onSubmitted: (_) => _join(),
               ),
-              const SizedBox(height: 12),
-              QsrPrimaryButton(label: 'Join team', busy: _busy, onPressed: _join),
-              TextButton(onPressed: () => ref.read(opApiProvider).signOut(), child: const Text('Sign out')),
-            ]),
-          ),
-        ),
-      ),
+              const SizedBox(height: 16),
+              SizedBox(
+                height: 54,
+                child: FilledButton(
+                  onPressed: _busy ? null : _join,
+                  child: _busy ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: C.bg)) : Text('JOIN TEAM', style: ts(14, w: w6, ls: 2)),
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextButton(onPressed: () => ref.read(opApiProvider).signOut(), child: Text('Sign out', style: ts(13, c: C.mute))),
+      ]),
     );
   }
 }

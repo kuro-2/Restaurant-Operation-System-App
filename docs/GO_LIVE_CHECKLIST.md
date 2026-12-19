@@ -1,0 +1,79 @@
+# Prime Concepts Detroit: what is needed to go fully live
+
+Two apps, one backend (Supabase):
+
+| App | Who uses it | Today |
+|---|---|---|
+| **PCD** (customer app, `apps/customer_mobile`) | Guests and The Cut Rewards members | Live: real sign-in, menu, ordering, reservations, rewards and wallet from the database. Look, text, offers, holiday themes and the concierge all come from App studio. |
+| **PCD Kitchen** (restaurant app, `apps/operator_mobile`) | Brand HQ, managers, shift leads, kitchen, runners | Live: realtime orders, menu, stock, offers, rewards, refunds, team, reports, reservations, and **App studio**, where everything in both apps is set. |
+
+Toast, Toast hosted checkout, OpenTable and Nexora Guest 360 are built and run today in **Test mode**
+(a built-in simulator). Switching each one to Live needs only the provider's keys. See
+[INTEGRATIONS.md](INTEGRATIONS.md).
+
+---
+
+## 1. Keys and accounts you need to supply
+
+| What | Where it goes | Notes |
+|---|---|---|
+| **Supabase CLI sign-in** (account that owns the project) | Run `supabase login`, then `tools\deploy_functions.ps1` | One time. Deploys the 7 server functions that talk to Toast and OpenTable. |
+| **Toast partner API access**: client ID, secret, webhook secret; each restaurant's GUID | PCD Kitchen → App studio → Connections → Toast POS | Apply through Toast's partner program; each restaurant grants access. |
+| **Toast hosted checkout** keys | Connections → Toast hosted checkout | Toast is building it; the app is ready (orders only go ahead after Toast confirms the payment). |
+| **OpenTable partner API**: client ID and secret; each restaurant's RID | Connections → OpenTable | Choose the sync interval (2–4 minutes) per restaurant. |
+| **Nexora**: `RESERVATIONS_INBOUND_TOKEN` set in Nexora, Snowflake migration run, Nexora store ID per restaurant | Nexora + Connections → Nexora Guest 360 | Nexora branch `feature/guest360-app-inbound` (in `D:\nexora_app`) must be merged and deployed first. |
+| **Address lookup (geocoder)** for delivery | Server setting | The delivery-zone check uses a demo lookup today. |
+| **Email sender** (Resend, Postmark or SendGrid) | Supabase → Auth → SMTP | Sign-up codes, password resets. Supabase's built-in email is rate-limited. Needs a domain you control. |
+| **Push notifications**: Firebase + Apple Push certificate | Later | "Your order is ready"; consent is already recorded. |
+| **Apple Developer Program** / **Google Play Console** | Store publishing | In the company's name. |
+
+## 2. Real data to load
+
+- [ ] **Menus** per restaurant: either read from Toast once it is live, or typed in PCD Kitchen → Menu
+      setup (see [MENU_SETUP.md](MENU_SETUP.md)).
+- [ ] **Reservation hours** per restaurant (Connections → OpenTable → each restaurant).
+- [ ] **Staff accounts**: invite codes from PCD Kitchen → More → Store settings & team.
+- [ ] **The Cut Rewards members** imported from the system that holds them today.
+- [ ] **Look and content**: logo, fonts, colours, pictures, texts, offers and concierge answers are set
+      in App studio; check them before launch.
+
+## 3. Before publishing to the stores
+
+- [ ] **App IDs**: both apps still use `com.pips.customer_mobile` / `com.pips.operator_mobile`. Change
+      them (for example `com.primeconceptsdetroit.app` / `.kitchen`) **before the first store upload**;
+      they cannot be changed afterwards.
+- [ ] **Release signing**: the APKs are signed with the debug key (fine for testing, refused by Google
+      Play). Create an upload keystore and back it up.
+- [ ] **App icon**: the phone icon is built into the app; a new logo in App studio changes the logo
+      inside the app at once, but the home-screen icon only with a new build.
+- [ ] **Privacy policy and terms** pages, plus in-app account deletion (Apple requires it).
+- [ ] **Store listings**: screenshots, descriptions, age rating, data-safety form.
+- [ ] **Real domain** for the web versions (today on GitHub Pages).
+- [ ] **Remove demo data**: the `*.test` accounts, the Pip's and Burger Bros sample brands, and the
+      simulator's sample reservations.
+- [ ] **Gift cards**: buying a gift card is shown in the app but not yet charged or stored on the
+      server; finish it with Toast gift cards once Toast is live, or hide it.
+
+## 4. Already done
+
+- PCD design in both apps.
+- **App studio** (PCD Kitchen → More → App studio), each section limited to the right roles:
+  - **Branding**: logo, fonts, colours, corner style, light/dark, for both apps, with a live preview.
+  - **Holiday themes**: switch on per holiday, with dates, colours and banner.
+  - **Home & content**: every text, picture and section.
+  - **Features**: turn screens and functions on or off.
+  - **Concierge**: answers, venues, dishes, events and words, with a test box.
+  - **Rewards**: earning, spending, levels, bonus rules, rewards, expiry.
+  - **Offers**: every kind (percent, amount, free delivery, buy-one-get-one, free item over a
+    threshold, bundle, points multiplier, bonus points), with conditions.
+  - **Connections**: Toast, OpenTable, Guest 360.
+  - **Reservations** board.
+  - Every change is versioned and can be restored.
+- **Concierge** (Prima): a search-based assistant over the restaurants' own guide. It understands
+  dates, times, party sizes and follow-up questions, and knows hours, menus, offers and the guest's
+  points. No AI key needed.
+- Toast read/write, hosted checkout flow, OpenTable read/write/sync, Guest 360 push: built and
+  tested in Test mode.
+- Restaurant backend: roles and permissions, brand isolation, realtime board, rush controls, refunds,
+  issue tickets, audit logs, automated database checks.
+- Android APKs for both apps, web versions on GitHub Pages.

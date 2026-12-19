@@ -3,6 +3,8 @@
 // the happy-hour notification and the first-launch splash.
 import 'dart:async';
 
+import 'package:api_contracts/api_contracts.dart' show asInt, asJson;
+import 'package:brand_kit/brand_kit.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -10,6 +12,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:video_player/video_player.dart';
 
 import '../data.dart';
+import '../live.dart';
 import '../state.dart';
 import '../ui.dart';
 
@@ -22,6 +25,19 @@ class HomeScreen extends ConsumerStatefulWidget {
 class _HomeState extends ConsumerState<HomeScreen> with TickerProviderStateMixin {
   static const durs = [10500, 6000, 6000, 6000];
   int i = 0;
+  bool holidayClosed = false;
+
+  /// The reel: the restaurant's own slides (PCD Kitchen → Content), else the built-in four.
+  List<Slide> get slides {
+    final list = brandStore.config.list('slides');
+    if (list == null || list.isEmpty) return pcdSlides;
+    return [
+      for (final x in list)
+        if ('${x['poster'] ?? ''}'.isNotEmpty) Slide('${x['name'] ?? ''}', x['video'] as String?, '${x['poster']}', '${x['label'] ?? x['name'] ?? ''}'),
+    ];
+  }
+
+  int _dur(int n) => ((slides[n % slides.length].video == null ? 6000 : durs[n % durs.length]));
   late final AnimationController prog = AnimationController(vsync: this)..addStatusListener(_onDone);
   final Map<int, VideoPlayerController> vids = {};
   int splash = 0; // 0 off, 1 shown, 2 fading
@@ -58,13 +74,15 @@ class _HomeState extends ConsumerState<HomeScreen> with TickerProviderStateMixin
   }
 
   void _onDone(AnimationStatus st) {
-    if (st == AnimationStatus.completed) _go((i + 1) % slides.length);
+    if (st == AnimationStatus.completed && slides.isNotEmpty) _go((i + 1) % slides.length);
   }
 
   Future<void> _go(int n) async {
+    if (slides.isEmpty) return;
+    n %= slides.length;
     setState(() => i = n);
     prog
-      ..duration = Duration(milliseconds: durs[n])
+      ..duration = Duration(milliseconds: _dur(n))
       ..forward(from: 0);
     for (final e in vids.entries) {
       if (e.key != n) e.value.pause();
@@ -73,7 +91,10 @@ class _HomeState extends ConsumerState<HomeScreen> with TickerProviderStateMixin
     if (file == null) return;
     var c = vids[n];
     if (c == null) {
-      c = vids[n] = VideoPlayerController.asset(pa(file), videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true));
+      final opts = VideoPlayerOptions(mixWithOthers: true);
+      c = vids[n] = file.startsWith('http')
+          ? VideoPlayerController.networkUrl(Uri.parse(file), videoPlayerOptions: opts)
+          : VideoPlayerController.asset(pa(file.startsWith('asset:') ? file.substring(6) : file), videoPlayerOptions: opts);
       try {
         await c.initialize();
         await c.setVolume(0);
@@ -106,16 +127,24 @@ class _HomeState extends ConsumerState<HomeScreen> with TickerProviderStateMixin
   @override
   Widget build(BuildContext context) {
     final s = ref.watch(pcdProvider);
-    final authed = s.authed, guest = s.guest;
-    final slide = slides[i];
+    final l = ref.watch(liveProvider);
+    final cfg = brandStore.config;
+    final authed = l.signedIn, guest = !authed && l.guestToken != null;
+    if (slides.isEmpty) return const ColoredBox(color: C.black);
+    final slide = slides[i % slides.length];
     final vc = vids[i];
     final din = authed ? s.dining : null;
-    final ord = s.orders.isEmpty ? null : s.orders.first;
-    final olvl = ord == null ? 0 : ((ord['lvl'] as int?) ?? 1);
-    final hasOrder = ord != null && olvl < 3 && din == null;
+    final ord = l.activeOrder;
+    final olvl = switch (ord?['status']) { 'PREPARING' => 1, 'READY' => 2, 'COMPLETED' => 3, _ => 0 };
+    final hasOrder = ord != null && din == null;
     final rv = authed ? s.dined.where((x) => x['reviewed'] != true && x['at'] != rvSkip).firstOrNull : null;
     final showRv = rv != null || rvDoneName != null;
-    final resLabel = authed && (s.bookings.isNotEmpty || s.rsvp != null) ? 'My Reservations' : 'Reserve';
+    final next = l.upcomingReservations.firstOrNull;
+    final resLabel = next != null ? 'My Reservations' : cfg.text('nav_reserve', 'Reserve');
+    final holiday = holidayClosed || !cfg.feature('holiday_banner') ? null : cfg.holidayFor('customer');
+    final initials = [l.first, l.last].where((e) => e.isNotEmpty).map((e) => e[0].toUpperCase()).join();
+    final tierPts = asInt(l.loyalty['tier_points']);
+    final nextAt = asInt(l.nextTier?['threshold']);
 
     return ColoredBox(
       color: C.black,
@@ -208,19 +237,19 @@ class _HomeState extends ConsumerState<HomeScreen> with TickerProviderStateMixin
             ),
             const SizedBox(height: 14),
             Row(children: [
-              Semantics(label: 'Prime Concepts Detroit', image: true, child: Pic(A.logo, h: 24, fit: BoxFit.contain)),
+              Semantics(label: cfg.appName, image: true, child: Pic(A.logo, h: 24, fit: BoxFit.contain)),
               const Spacer(),
               _conciergePill(context),
               if (authed) ...[
                 const SizedBox(width: 8),
                 RoundBtn(icon: Ic.qr, label: 'Wallet', onTap: () => context.push('/wallet')),
                 const SizedBox(width: 8),
-                RoundBtn(text: 'RM', label: 'Profile', onTap: () => context.push('/family')),
+                initials.isEmpty ? RoundBtn(icon: Ic.user, label: 'Profile', onTap: () => context.push('/family')) : RoundBtn(text: initials, label: 'Profile', onTap: () => context.push('/family')),
               ] else if (guest) ...[
                 const SizedBox(width: 8),
                 RoundBtn(icon: Ic.qr, label: 'Scan & Pay', onTap: () => context.push('/wallet')),
                 const SizedBox(width: 8),
-                RoundBtn(text: 'JE', label: 'Profile', onTap: () => context.push('/family')),
+                RoundBtn(icon: Ic.user, label: 'Sign in', onTap: () => context.go('/cut')),
               ] else ...[
                 const SizedBox(width: 8),
                 RoundBtn(icon: Ic.user, label: 'Sign in', onTap: () => context.go('/cut')),
@@ -234,7 +263,16 @@ class _HomeState extends ConsumerState<HomeScreen> with TickerProviderStateMixin
           right: 20,
           bottom: 20,
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-            Kicker('Now Showing', c: C.soft),
+            if (holiday != null) ...[
+              HolidayBanner(
+                theme: holiday,
+                textStyle: ts(14, w: w6, c: C.white),
+                onTap: holiday.ctaRoute.isEmpty ? null : () => context.go(holiday.ctaRoute),
+                onClose: () => setState(() => holidayClosed = true),
+              ),
+              const SizedBox(height: 16),
+            ],
+            Kicker(l.first.isNotEmpty ? cfg.text('home_greeting', 'Good evening, {first}').replaceAll('{first}', l.first) : 'Now Showing', c: C.soft),
             const SizedBox(height: 4),
             AnimatedSwitcher(
               duration: const Duration(milliseconds: 250),
@@ -242,18 +280,27 @@ class _HomeState extends ConsumerState<HomeScreen> with TickerProviderStateMixin
             ),
             const SizedBox(height: 16),
             Row(children: [
-              Pill(resLabel, h: 46, size: 13, w: w7, ls: 1, expand: false, onTap: () => context.go('/reserve')),
-              const SizedBox(width: 10),
-              Pill('Order', h: 46, size: 13, w: w7, ls: 1, expand: false, onTap: () => context.go('/order')),
+              if (cfg.feature('reservations')) ...[
+                Pill(resLabel, h: 46, size: 13, w: w7, ls: 1, expand: false, onTap: () => context.go('/reserve')),
+                const SizedBox(width: 10),
+              ],
+              if (cfg.feature('ordering')) Pill(cfg.text('nav_order', 'Order'), h: 46, size: 13, w: w7, ls: 1, expand: false, onTap: () => context.go('/order')),
             ]),
             if (din != null) ...[const SizedBox(height: 16), _dining(context, din)],
             if (hasOrder) ...[const SizedBox(height: 16), _orderStrip(context, ord, olvl)],
-            if (!hasOrder && din == null) ...[
+            if (!hasOrder && din == null && next != null) ...[const SizedBox(height: 16), _resStrip(context, next)],
+            if (!hasOrder && din == null && next == null && cfg.feature('rewards')) ...[
               const SizedBox(height: 16),
               if (authed)
-                _cutStrip(context, 'Diamond · 1,850 pts', '650 pts to next \$250', 0.74, '/cut')
+                _cutStrip(
+                  context,
+                  '${l.tierName} · ${pts(l.points)} pts',
+                  l.nextTier == null ? 'Top tier' : '${pts(l.toNextTier)} pts to ${l.nextTier!['name']}',
+                  l.nextTier == null || nextAt <= 0 ? 1 : (tierPts / nextAt).clamp(0.0, 1.0),
+                  '/cut',
+                )
               else if (guest)
-                _cutStrip(context, 'On your way · 3,150 pts', '1,850 pts to go', 0.63, '/cut')
+                _cutStrip(context, 'Join ${cfg.text('membership_name', 'The Cut')}', 'Earn ${l.earnRate} pt per \$1', 0.0, '/cut')
               else
                 Tap(
                   onTap: () => context.go('/cut'),
@@ -303,7 +350,7 @@ class _HomeState extends ConsumerState<HomeScreen> with TickerProviderStateMixin
                   Expanded(
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                       Row(children: [Expanded(child: Tx('Prime29 Steakhouse', size: 13, w: w6)), Tx('now', size: 13, c: C.dim)]),
-                      Tx('Happy hour is on, 4 to 6 PM. Your table\'s waiting tonight, Rachel.', size: 13, c: C.soft, h: 1.35),
+                      Tx('Happy hour is on, 4 to 6 PM. Your table\'s waiting tonight${l.first.isEmpty ? '' : ', ${l.first}'}.', size: 13, c: C.soft, h: 1.35),
                     ]),
                   ),
                 ]),
@@ -319,7 +366,7 @@ class _HomeState extends ConsumerState<HomeScreen> with TickerProviderStateMixin
                 opacity: splash == 2 ? 0 : 1,
                 duration: const Duration(milliseconds: 600),
                 child: Semantics(
-                  label: 'Prime Concepts Detroit',
+                  label: cfg.appName,
                   child: DecoratedBox(
                     decoration: const BoxDecoration(
                       gradient: RadialGradient(center: Alignment(0, -0.1), radius: 1.1, colors: [Color(0xFF161616), C.black, Color(0xFF060606)], stops: [0, 0.6, 1]),
@@ -376,8 +423,28 @@ class _HomeState extends ConsumerState<HomeScreen> with TickerProviderStateMixin
         ),
       );
 
+  Widget _resStrip(BuildContext context, Map<String, dynamic> r) => Tap(
+        onTap: () => context.push('/reserve/mine'),
+        label: 'Your reservation at ${r['store_name']}',
+        child: Glass(
+          child: Row(children: [
+            const Ic(Ic.calendar, size: 18),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Tx('${r['store_name']}', size: 14, w: w6, max: 1),
+                Tx('${r['local_time']} · ${r['party_size']} guests', size: 12, c: C.soft),
+              ]),
+            ),
+            Tx(r['status'] == 'PENDING_PAYMENT' ? 'Deposit due' : 'Confirmed', size: 10, w: w7, ls: 2, c: C.soft, upper: true),
+          ]),
+        ),
+      );
+
   Widget _orderStrip(BuildContext context, Map<String, dynamic> ord, int olvl) {
-    final del = ord['isDel'] == true;
+    final del = ord['fulfillment_mode'] == 'DELIVERY';
+    final t = DateTime.tryParse('${ord['promised_at']}')?.toLocal();
+    final eta = t == null ? 'Soon' : '${t.hour % 12 == 0 ? 12 : t.hour % 12}:${t.minute.toString().padLeft(2, '0')} ${t.hour < 12 ? 'AM' : 'PM'}';
     final title = (del ? ['Order placed', 'Preparing your order', 'On the way', 'Delivered'] : ['Order placed', 'Preparing your order', 'Ready for pickup', 'Picked up'])[olvl];
     return Tap(
       onTap: () => context.go('/order?track=1'),
@@ -387,10 +454,10 @@ class _HomeState extends ConsumerState<HomeScreen> with TickerProviderStateMixin
           Row(children: [
             const Ic(Ic.bag, size: 18),
             const SizedBox(width: 10),
-            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Tx(title, size: 14, w: w6), Tx(ord['spot'] as String, size: 12, c: C.soft)])),
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Tx(title, size: 14, w: w6), Tx('${asJson(ord['store'])['name'] ?? ord['store_name'] ?? ''}', size: 12, c: C.soft)])),
             Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
               Tx(del ? 'Arriving' : 'Ready', size: 10, w: w7, ls: 2, c: C.soft, upper: true),
-              Tx((ord['eta'] ?? '7:40 PM') as String, size: 16, w: w7),
+              Tx(eta, size: 16, w: w7),
             ]),
           ]),
           const SizedBox(height: 8),
@@ -487,7 +554,7 @@ class _HomeState extends ConsumerState<HomeScreen> with TickerProviderStateMixin
     if (rvDoneName != null) {
       body = Column(children: [
         const SizedBox(height: 10),
-        DotTitle('Thank you, Rachel', size: 22, h: 1.25, align: TextAlign.center),
+        DotTitle(ref.read(liveProvider).first.isEmpty ? 'Thank you' : 'Thank you, ${ref.read(liveProvider).first}', size: 22, h: 1.25, align: TextAlign.center),
         const SizedBox(height: 10),
         Tx(rvMsg ?? '', size: 14, c: C.mute, h: 1.5, align: TextAlign.center),
         const SizedBox(height: 16),

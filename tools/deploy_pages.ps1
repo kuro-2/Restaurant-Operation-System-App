@@ -1,6 +1,6 @@
 # Publishes both web apps to GitHub Pages:
 #   Customer app (Prime Concepts Detroit): https://kuro-2.github.io/Restaurant-Operation-System-App/
-#   Restaurant app (Pip's Restaurant):     https://kuro-2.github.io/Restaurant-Operation-System-App/restaurant/
+#   Restaurant app (PCD Kitchen):          https://kuro-2.github.io/Restaurant-Operation-System-App/restaurant/
 #
 # Usage (PowerShell, from anywhere):
 #   D:\qsr-platform\tools\deploy_pages.ps1             # rebuild both, then publish

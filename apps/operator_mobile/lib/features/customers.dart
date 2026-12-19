@@ -3,6 +3,7 @@ import 'package:design_tokens_kit/design_tokens_kit.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../pcd.dart';
 import '../state.dart';
 import '../widgets.dart';
 import 'orders.dart';
@@ -15,14 +16,14 @@ class CustomersTab extends ConsumerWidget {
     final ctx = ref.watch(storeContextProvider)!;
     if (!ctx.atLeast('SHIFT_LEAD')) {
       return Scaffold(
-        appBar: AppBar(title: const Text('Guests')),
+        appBar: AppBar(title: const PcdTitle('Guests')),
         body: const QsrEmptyState(title: 'Shift leads and managers only', message: 'Guest issues and loyalty are handled by your shift lead.'),
       );
     }
     return DefaultTabController(
       length: 3,
       child: Scaffold(
-        appBar: AppBar(title: const Text('Guests'), bottom: const TabBar(tabs: [Tab(text: 'Issues'), Tab(text: 'Refunds'), Tab(text: 'Members')])),
+        appBar: AppBar(title: const PcdTitle('Guests'), bottom: const TabBar(tabs: [Tab(text: 'Issues'), Tab(text: 'Refunds'), Tab(text: 'Members')])),
         body: const TabBarView(children: [_Tickets(), _Refunds(), _Members()]),
       ),
     );
@@ -37,7 +38,7 @@ class _Tickets extends ConsumerWidget {
     final tt = Theme.of(context).textTheme;
     return asyncBody(ref.watch(ticketsProvider), (d) {
       final tickets = asJsonList(d['tickets']);
-      if (tickets.isEmpty) return const QsrEmptyState(mascot: PipMascot(size: 72), title: 'No issues reported', message: 'Happy guests!');
+      if (tickets.isEmpty) return const QsrEmptyState(mascot: Icon(Icons.sentiment_satisfied_outlined, size: 44), title: 'No issues reported', message: 'Happy guests!');
       return ListView.separated(
         padding: const EdgeInsets.all(12),
         itemCount: tickets.length,

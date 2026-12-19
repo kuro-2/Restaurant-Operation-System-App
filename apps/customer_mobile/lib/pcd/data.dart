@@ -46,7 +46,7 @@ class Slide {
   final String? video;
 }
 
-const slides = [
+const pcdSlides = [
   Slide('Prime29 Steakhouse', 'c5c3babbc6acec562ece7aa0e70b81d3.mp4', '186479e8248588de3d15e9e901d2bb60.jpg', 'Steak on the grill and plated at Prime29 Steakhouse'),
   Slide('Sexy Steak', '7944209eb07f507df7e70157ab1f11ed.mp4', 'f3795045bdeb399d295716a545f182bb.jpg', 'Australian Wagyu tomahawk at Sexy Steak'),
   Slide('Aurora Italiana', '9aa9a8f470a607b277c26826af546a6d.mp4', '933e676a479fa2e6103929e0c44c12e1.jpg', 'The kitchen and menu at Aurora Italiana'),

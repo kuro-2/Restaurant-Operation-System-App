@@ -1,4 +1,5 @@
 import 'package:api_contracts/api_contracts.dart';
+import 'package:brand_kit/brand_kit.dart';
 import 'package:design_tokens_kit/design_tokens_kit.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -9,8 +10,10 @@ import 'features/home.dart';
 import 'features/menu.dart';
 import 'features/more.dart';
 import 'features/orders.dart';
+import 'brand.dart';
 import 'features/sign_in.dart';
 import 'features/team.dart';
+import 'pcd.dart';
 import 'state.dart';
 import 'widgets.dart';
 
@@ -22,19 +25,63 @@ Future<void> main() async {
   runApp(ProviderScope(overrides: [prefsProvider.overrideWithValue(prefs)], child: const RestaurantApp()));
 }
 
-final _themes = QsrThemeBuilder.fromBrandTheme(null);
-
-class RestaurantApp extends ConsumerWidget {
+class RestaurantApp extends ConsumerStatefulWidget {
   const RestaurantApp({super.key});
+  @override
+  ConsumerState<RestaurantApp> createState() => _RestaurantAppState();
+}
+
+/// Rebuilds the whole app when the brand's look changes (colours are compared by value, so a
+/// fresh tree is the reliable way to repaint every surface). Signed-in state lives in providers.
+class _RestaurantAppState extends ConsumerState<RestaurantApp> with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    kitchenBrand.addListener(_changed);
+    kitchenBrand.start();
+  }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    kitchenBrand.removeListener(_changed);
+    super.dispose();
+  }
+
+  @override
+  void didChangePlatformBrightness() => _changed();
+
+  void _changed() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cfg = kitchenBrand.config;
+    final pick = ref.watch(themeModeProvider);
+    final mode = cfg.allowToggle('restaurant')
+        ? pick
+        : (cfg.defaultMode('restaurant') == 'light' ? ThemeMode.light : (cfg.defaultMode('restaurant') == 'system' ? ThemeMode.system : ThemeMode.dark));
+    final dark = switch (mode) {
+      ThemeMode.light => false,
+      ThemeMode.dark => true,
+      ThemeMode.system => WidgetsBinding.instance.platformDispatcher.platformBrightness == Brightness.dark,
+    };
+    LiveColor.palette = cfg.palette('restaurant', dark: true);
+    LiveColor.accentOverride = null;
+    F.display = cfg.displayFont;
+    F.body = cfg.bodyFont;
+    F.titleDot = cfg.titleDot;
+    final tokens = kitchenTokens(cfg, dark: dark);
+    final look = '${cfg.version}|${cfg.raw['branding'].hashCode}|$dark';
     return MaterialApp(
-      title: "Pip's Restaurant",
+      key: ValueKey(look),
+      title: cfg.kitchenName,
       debugShowCheckedModeBanner: false,
-      theme: _themes.$1,
-      darkTheme: _themes.$2,
-      themeMode: ref.watch(themeModeProvider),
+      theme: pcdTheme(tokens),
+      themeMode: dark ? ThemeMode.dark : ThemeMode.light,
+      darkTheme: pcdTheme(tokens),
       home: const _Gate(),
     );
   }
@@ -47,11 +94,11 @@ class _Gate extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final user = ref.watch(authUserProvider);
-    if (user.isLoading && !user.hasValue) return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    if (user.isLoading && !user.hasValue) return const _Loading();
     if (user.value == null) return const SignInScreen();
     final boot = ref.watch(bootstrapProvider);
     return boot.when(
-      loading: () => const Scaffold(body: Center(child: CircularProgressIndicator())),
+      loading: () => const _Loading(),
       error: (e, _) => Scaffold(body: ErrorView(error: e, onRetry: () => ref.invalidate(bootstrapProvider))),
       data: (list) {
         if (list.isEmpty) {
@@ -65,38 +112,65 @@ class _Gate extends ConsumerWidget {
   }
 }
 
+class _Loading extends StatelessWidget {
+  const _Loading();
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        body: Center(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            PcdLogo(height: 30, color: context.qsr.brightness == Brightness.light ? context.qsr.ink : null),
+            const SizedBox(height: 24),
+            const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2)),
+          ]),
+        ),
+      );
+}
+
 class StorePicker extends ConsumerWidget {
   const StorePicker({super.key, required this.memberships});
   final List<Json> memberships;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final tt = Theme.of(context).textTheme;
+    final t = context.qsr;
     return Scaffold(
-      appBar: AppBar(title: const Text('Pick a store'), actions: [
+      appBar: AppBar(title: const PcdTitle('Pick a store'), actions: [
         TextButton(onPressed: () => ref.read(opApiProvider).signOut(), child: const Text('Sign out')),
+        const SizedBox(width: 8),
       ]),
-      body: ListView(padding: const EdgeInsets.all(16), children: [
-        for (final m in memberships) ...[
-          Text('${m['brand_name']} · ${roleLabel(m['role'] as String)}', style: tt.titleMedium),
-          const SizedBox(height: 8),
-          for (final s in asJsonList(m['stores']))
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: QsrCard(
-                onTap: () => ref.read(selectedStoreIdProvider.notifier).select(s['id'] as String),
-                child: Row(children: [
-                  const Icon(Icons.storefront),
-                  const SizedBox(width: 12),
-                  Expanded(child: Text(s['name'] as String, style: tt.titleSmall)),
-                  if (s['is_training_mode'] == true) const QsrBadge('Training', tone: QsrTone.gold),
-                  const Icon(Icons.chevron_right),
-                ]),
-              ),
-            ),
-          const SizedBox(height: 12),
-        ],
-      ]),
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 640),
+          child: ListView(padding: const EdgeInsets.fromLTRB(20, 8, 20, 24), children: [
+            for (final m in memberships) ...[
+              Kicker('${m['brand_name']} · ${roleLabel(m['role'] as String)}'),
+              const SizedBox(height: 10),
+              for (final s in asJsonList(m['stores']))
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: QsrCard(
+                    onTap: () => ref.read(selectedStoreIdProvider.notifier).select(s['id'] as String),
+                    child: Row(children: [
+                      Container(
+                        width: 44,
+                        height: 44,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(color: t.blush, borderRadius: BorderRadius.circular(12)),
+                        child: Icon(Icons.storefront_outlined, color: t.ink, size: 22),
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(child: Text(s['name'] as String, style: Theme.of(context).textTheme.titleMedium)),
+                      if (s['is_training_mode'] == true) const QsrBadge('Training', tone: QsrTone.gold),
+                      const SizedBox(width: 6),
+                      Icon(Icons.chevron_right, color: t.muted),
+                    ]),
+                  ),
+                ),
+              const SizedBox(height: 14),
+            ],
+          ]),
+        ),
+      ),
     );
   }
 }
@@ -110,36 +184,39 @@ class Workspace extends ConsumerStatefulWidget {
 class _WorkspaceState extends ConsumerState<Workspace> {
   int _tab = 0;
 
+  static const _pages = [HomeTab(), OrdersTab(), MenuTab(), CustomersTab(), MoreTab()];
+  static const _dest = [(Ic.grid, 'Home'), (Ic.receipt, 'Orders'), (Ic.menu, 'Menu'), (Ic.users, 'Guests'), (Ic.more, 'More')];
+
   @override
   Widget build(BuildContext context) {
     final ctx = ref.watch(storeContextProvider)!;
+    useKitchenBrand(ctx.brandId);
     ref.watch(liveTickProvider); // keeps the realtime subscription alive while signed in
     final t = context.qsr;
     final failed = asInt(asJson(ref.watch(dashboardProvider).value?['counts'])['failed_pos']);
-    const pages = [HomeTab(), OrdersTab(), MenuTab(), CustomersTab(), MoreTab()];
-    const destinations = [
-      (Icons.dashboard_outlined, Icons.dashboard, 'Home'),
-      (Icons.receipt_long_outlined, Icons.receipt_long, 'Orders'),
-      (Icons.restaurant_menu_outlined, Icons.restaurant_menu, 'Menu'),
-      (Icons.people_outline, Icons.people, 'Guests'),
-      (Icons.more_horiz, Icons.more_horiz, 'More'),
-    ];
     final wide = MediaQuery.sizeOf(context).width >= 900;
     final body = Column(children: [
       if (ctx.training)
         Container(
           width: double.infinity,
-          color: t.gold,
-          padding: const EdgeInsets.symmetric(vertical: 4),
+          color: C.red,
+          padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 12),
           child: SafeArea(
             bottom: false,
-            child: Text('TRAINING STORE · hidden from customers, safe to practice',
-                textAlign: TextAlign.center, style: Theme.of(context).textTheme.labelMedium?.copyWith(color: t.onGold)),
+            left: false,
+            right: false,
+            child: Text('TRAINING STORE · HIDDEN FROM CUSTOMERS, SAFE TO PRACTICE',
+                textAlign: TextAlign.center, style: ts(10.5, w: w6, ls: 1.5, c: C.white)),
           ),
         ),
-      Expanded(child: IndexedStack(index: _tab, children: pages)),
+      Expanded(child: IndexedStack(index: _tab, children: _pages)),
     ]);
-    Widget icon(IconData i, int idx) => idx == 1 && failed > 0 ? Badge(label: Text('$failed'), child: Icon(i)) : Icon(i);
+    Widget icon(int i) {
+      final on = _tab == i;
+      final ic = Ic(_dest[i].$1, color: on ? t.ink : t.muted);
+      return i == 1 && failed > 0 ? Badge(label: Text('$failed'), child: ic) : ic;
+    }
+
     if (wide) {
       return Scaffold(
         body: Row(children: [
@@ -147,27 +224,64 @@ class _WorkspaceState extends ConsumerState<Workspace> {
             selectedIndex: _tab,
             onDestinationSelected: (i) => setState(() => _tab = i),
             labelType: NavigationRailLabelType.all,
-            leading: const Padding(padding: EdgeInsets.symmetric(vertical: 12), child: PipMascot(size: 44, animate: false)),
+            leading: const Padding(padding: EdgeInsets.fromLTRB(0, 16, 0, 20), child: PcdMark(size: 44)),
             destinations: [
-              for (var i = 0; i < destinations.length; i++)
-                NavigationRailDestination(icon: icon(destinations[i].$1, i), selectedIcon: icon(destinations[i].$2, i), label: Text(destinations[i].$3)),
+              for (var i = 0; i < _dest.length; i++) NavigationRailDestination(icon: icon(i), label: Text(_dest[i].$2)),
             ],
           ),
-          const VerticalDivider(width: 1),
+          VerticalDivider(width: 1, color: t.line),
           Expanded(child: body),
         ]),
       );
     }
     return Scaffold(
       body: body,
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _tab,
-        onDestinationSelected: (i) => setState(() => _tab = i),
-        destinations: [
-          for (var i = 0; i < destinations.length; i++)
-            NavigationDestination(icon: icon(destinations[i].$1, i), selectedIcon: icon(destinations[i].$2, i), label: destinations[i].$3),
-        ],
-      ),
+      bottomNavigationBar: _PcdNav(index: _tab, onTap: (i) => setState(() => _tab = i), icon: icon),
+    );
+  }
+}
+
+/// Bottom bar drawn like the customer app's: stroke icons, small labels, thin top rule.
+class _PcdNav extends StatelessWidget {
+  const _PcdNav({required this.index, required this.onTap, required this.icon});
+  final int index;
+  final ValueChanged<int> onTap;
+  final Widget Function(int) icon;
+  @override
+  Widget build(BuildContext context) {
+    final t = context.qsr;
+    final bottom = MediaQuery.viewPaddingOf(context).bottom;
+    return Container(
+      padding: EdgeInsets.fromLTRB(6, 10, 6, bottom > 0 ? bottom + 4 : 12),
+      decoration: BoxDecoration(color: t.brightness == Brightness.dark ? C.nav : t.surface, border: Border(top: BorderSide(color: t.line))),
+      child: Row(children: [
+        for (var i = 0; i < _WorkspaceState._dest.length; i++)
+          Expanded(
+            child: Semantics(
+              button: true,
+              selected: index == i,
+              label: _WorkspaceState._dest[i].$2,
+              excludeSemantics: true,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => onTap(i),
+                child: MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Column(mainAxisSize: MainAxisSize.min, children: [
+                      icon(i),
+                      const SizedBox(height: 4),
+                      Text(_WorkspaceState._dest[i].$2, style: ts(11, w: index == i ? w6 : w4, c: index == i ? t.ink : t.muted)),
+                      const SizedBox(height: 3),
+                      AnimatedOpacity(opacity: index == i ? 1 : 0, duration: const Duration(milliseconds: 180), child: const Dot(size: 4)),
+                    ]),
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ]),
     );
   }
 }

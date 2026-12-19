@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
 import '../data.dart';
+import '../live.dart';
 import '../state.dart';
 import '../ui.dart';
 
@@ -926,7 +927,7 @@ class _WalletState extends ConsumerState<WalletScreen> {
           const SizedBox(height: 18),
           const DotTitle('Paid', size: 26, align: TextAlign.center),
           const SizedBox(height: 6),
-          Tx('Thank you, ${s.guest ? 'Jordan' : 'Rachel'}. Your server has been notified, so you\'re free to go whenever you\'re ready.', size: 14, c: C.mute, h: 1.5, align: TextAlign.center),
+          Tx('Thank you${ref.read(liveProvider).first.isEmpty ? '' : ', ${ref.read(liveProvider).first}'}. Your server has been notified, so you\'re free to go whenever you\'re ready.', size: 14, c: C.mute, h: 1.5, align: TextAlign.center),
           const SizedBox(height: 18),
           Panel(
             pad: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
@@ -967,11 +968,13 @@ class AppleWalletButton extends StatelessWidget {
   );
 }
 
-class _CardFront extends StatelessWidget {
+class _CardFront extends ConsumerWidget {
   const _CardFront();
   @override
-  Widget build(BuildContext context) => Semantics(
-    label: 'Diamond member card, Rachel Malvich',
+  Widget build(BuildContext context, WidgetRef ref) {
+    final name = ref.watch(liveProvider).fullName;
+    return Semantics(
+    label: 'Member card',
     child: Container(
       width: 350,
       height: 221,
@@ -1016,7 +1019,7 @@ class _CardFront extends StatelessWidget {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Tx('Rachel Malvich', size: 15, w: w6, ls: 2, upper: true, max: 1),
+                          Tx(name, size: 15, w: w6, ls: 2, upper: true, max: 1),
                           const SizedBox(height: 2),
                           Tx('Member since 2026', size: 10, ls: 2, c: C.dim, upper: true),
                         ],
@@ -1032,12 +1035,15 @@ class _CardFront extends StatelessWidget {
       ),
     ),
   );
+  }
 }
 
-class _CardBack extends StatelessWidget {
+class _CardBack extends ConsumerWidget {
   const _CardBack();
   @override
-  Widget build(BuildContext context) => Container(
+  Widget build(BuildContext context, WidgetRef ref) {
+    final name = ref.watch(liveProvider).fullName;
+    return Container(
     width: 350,
     height: 221,
     padding: const EdgeInsets.all(18),
@@ -1062,7 +1068,7 @@ class _CardBack extends StatelessWidget {
             children: [
               Tx('Scan at\nyour table', size: 10, w: w7, ls: 3, c: C.dim, upper: true, h: 1.6),
               const SizedBox(height: 6),
-              Tx('Rachel Malvich', size: 15, w: w6, h: 1.3, max: 1),
+              Tx(name, size: 15, w: w6, h: 1.3, max: 1),
               const SizedBox(height: 6),
               Tx('Earns points &\napplies 10% off food', size: 12, c: C.mute, h: 1.4),
             ],
@@ -1071,4 +1077,5 @@ class _CardBack extends StatelessWidget {
       ],
     ),
   );
+  }
 }

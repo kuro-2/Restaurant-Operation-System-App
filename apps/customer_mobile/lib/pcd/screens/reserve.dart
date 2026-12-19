@@ -1,28 +1,52 @@
 // Reserve (Reserve.dc.html): your upcoming tables and RSVPs, the restaurant list with
 // filters, the events tab, the booking form with the concierge, the confirmation, and
 // My Reservations (MyReservations.dc.html). Includes the add-to-calendar sheet.
+import 'package:api_contracts/api_contracts.dart' show Json, QsrApiException, asJson;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:uuid/uuid.dart';
 
-import '../data.dart';
+import '../checkout.dart';
+import '../live.dart';
 import '../state.dart';
 import '../ui.dart';
 
 // ---------- Upcoming items shared by Reserve and My Reservations ----------
 
 class Upcoming {
-  Upcoming({required this.kind, required this.name, required this.line, required this.tag, required this.img, this.where, this.rsvp = false, this.index});
+  Upcoming({required this.kind, required this.name, required this.line, required this.tag, required this.img, this.where, this.rsvp = false, this.id, this.start});
   final String kind, name, line, tag, img;
   final String? where;
   final bool rsvp;
-  final int? index; // booking index, for "I've arrived"
+
+  /// The reservation (OpenTable-synced) this card shows.
+  final String? id;
+  final DateTime? start;
 }
 
-List<Upcoming> upcoming(PcdState s) => [
-      for (final (i, b) in s.bookings.indexed)
-        Upcoming(kind: 'Table', name: b['name'] as String, line: b['line'] as String, tag: 'Confirmed', img: b['img'] as String, index: i),
+String venueImg(String? storeId) => venues().where((v) => v.storeId == storeId).firstOrNull?.img ?? A.cutBg;
+
+String _tag(String status) => switch (status) {
+      'PENDING_PAYMENT' => 'Deposit due',
+      'PENDING' => 'Requested',
+      'SEATED' => 'Seated',
+      _ => 'Confirmed',
+    };
+
+List<Upcoming> upcoming(PcdState s, Live l) => [
+      for (final r in l.upcomingReservations)
+        Upcoming(
+          kind: (r['source'] as String?) == 'OPENTABLE' ? 'Table · OpenTable' : 'Table',
+          name: '${r['store_name']}',
+          line: '${r['local_time']} · ${r['party_size']} ${r['party_size'] == 1 ? 'guest' : 'guests'}${r['table_label'] != null ? ' · ${r['table_label']}' : ''}',
+          tag: _tag('${r['status']}'),
+          img: venueImg(r['store_id'] as String?),
+          where: '${r['store_name']}',
+          id: r['id'] as String?,
+          start: DateTime.tryParse('${r['start_at']}')?.toLocal(),
+        ),
       if (s.rsvp != null)
         Upcoming(
           kind: 'Members Only',
@@ -44,7 +68,7 @@ class BookingCard extends ConsumerStatefulWidget {
 }
 
 class _BookingCardState extends ConsumerState<BookingCard> {
-  bool confirming = false;
+  bool confirming = false, busy = false;
 
   @override
   Widget build(BuildContext context) {
@@ -100,24 +124,30 @@ class _BookingCardState extends ConsumerState<BookingCard> {
                     Row(children: [
                       small('Keep It', () => setState(() => confirming = false)),
                       const SizedBox(width: 8),
-                      small('Yes, Cancel', () {
-                        ref.read(pcdProvider.notifier).edit((d) {
-                          if (it.rsvp) {
-                            d.remove('rsvp');
-                          } else {
-                            final bs = ((d['bookings'] as List?) ?? []).toList();
-                            final j = bs.indexWhere((b) => (b as Map)['name'] == it.name && b['line'] == it.line);
-                            if (j >= 0) bs.removeAt(j);
-                            d['bookings'] = bs;
+                      small(busy ? 'Cancelling…' : 'Yes, Cancel', () async {
+                        if (it.rsvp) {
+                          ref.read(pcdProvider.notifier).edit((d) => d.remove('rsvp'));
+                        } else if (it.id != null) {
+                          setState(() => busy = true);
+                          try {
+                            await ref.read(liveProvider.notifier).cancelReservation(it.id!);
+                            if (context.mounted) toast(context, 'Cancelled. OpenTable has been updated.');
+                          } catch (e) {
+                            if (context.mounted) toast(context, QsrApiException.from(e).friendly);
                           }
-                        });
-                        setState(() => confirming = false);
+                        }
+                        if (mounted) {
+                          setState(() {
+                            confirming = false;
+                            busy = false;
+                          });
+                        }
                       }, solid: true),
                     ]),
                   ]),
                 )
               : Row(children: [
-                  small('Add to Calendar', () => calendarSheet(context, it.name, it.line, it.where ?? it.name), icon: const Ic(Ic.calendar, size: 15)),
+                  small('Add to Calendar', () => calendarSheet(context, it.name, it.line, it.where ?? it.name, start: it.start), icon: const Ic(Ic.calendar, size: 15)),
                   const SizedBox(width: 8),
                   small('Cancel', () => setState(() => confirming = true)),
                 ]),
@@ -127,11 +157,7 @@ class _BookingCardState extends ConsumerState<BookingCard> {
             alignment: Alignment.centerLeft,
             child: Tap(
               onTap: () => ref.read(pcdProvider.notifier).edit((d) {
-                final bs = ((d['bookings'] as List?) ?? []).toList();
-                if (it.index == null || it.index! >= bs.length) return;
-                final bk = bs.removeAt(it.index!) as Map;
-                d['bookings'] = bs;
-                d['dining'] = {'name': bk['name'], 'img': bk['img'], 'line': bk['line'], 'table': 12, 'stage': 0, 'at': DateTime.now().millisecondsSinceEpoch};
+                d['dining'] = {'name': it.name, 'img': it.img, 'line': it.line, 'table': 12, 'stage': 0, 'at': DateTime.now().millisecondsSinceEpoch};
               }),
               child: Padding(padding: const EdgeInsets.only(top: 8), child: Tx('Demo: I\'ve arrived', size: 12, c: C.dim, deco: TextDecoration.underline)),
             ),
@@ -168,8 +194,8 @@ String _p2(int n) => n.toString().padLeft(2, '0');
 String _f(DateTime x) => '${x.year}${_p2(x.month)}${_p2(x.day)}T${_p2(x.hour)}${_p2(x.minute)}00';
 String _iso(DateTime x) => '${x.year}-${_p2(x.month)}-${_p2(x.day)}T${_p2(x.hour)}:${_p2(x.minute)}:00';
 
-Future<void> calendarSheet(BuildContext context, String name, String line, String where) {
-  final w = _when(line);
+Future<void> calendarSheet(BuildContext context, String name, String line, String where, {DateTime? start}) {
+  final w = start == null ? _when(line) : (start: start, end: start.add(const Duration(hours: 2)));
   final e = Uri.encodeComponent;
   final det = '$line · Booked in the Prime Concepts Detroit app';
   final ics = [
@@ -252,12 +278,36 @@ class _ReserveState extends ConsumerState<ReserveScreen> {
   late String rtab = widget.start == 'events' ? 'Events' : 'Tables';
   String cat = 'All', step = 'list';
   int sel = 0;
-  bool notify = false;
-  String d = 'Sat, Dec 12', p = '4', t = '8:15 PM', seat = 'Booth', occ = 'None';
-  String? ai;
+  bool notify = false, busy = false;
+  late DateTime day = DateTime(DateTime.now().year, DateTime.now().month, DateTime.now().day);
+  int party = 2;
+  String seat = 'No preference', occ = 'None';
+  String? ai, slot, slotLabel, err;
   bool? tcBook;
+  Json? booked;
+  Future<Json>? _avail;
+  String _availKey = '';
+  String bookingKey = const Uuid().v4();
+  final notes = TextEditingController();
 
-  Resto get r => restaurants[sel];
+  List<Venue> get vs => venues().where((v) => v.soon || v.storeId != null).toList();
+  Venue get r => vs[sel.clamp(0, vs.length - 1)];
+
+  void _open(Venue v) => setState(() {
+        sel = vs.indexOf(v);
+        step = 'book';
+        ai = null;
+        tcBook = null;
+        slot = null;
+        err = null;
+        _avail = null;
+      });
+
+  @override
+  void dispose() {
+    notes.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -318,11 +368,12 @@ class _ReserveState extends ConsumerState<ReserveScreen> {
       );
 
   Widget _list(BuildContext context, PcdState s, {Key? key}) {
-    final mine = upcoming(s);
-    final shown = cat == 'All' ? restaurants : restaurants.where((r) => r.cat == cat).toList();
+    final mine = upcoming(s, ref.watch(liveProvider));
+    final shown = cat == 'All' ? vs : vs.where((r) => r.cat == cat).toList();
+    final cats = ['All', ...{for (final v in vs) v.cat}];
     return ListView(key: key, padding: EdgeInsets.fromLTRB(20, topPad(context), 20, 24), children: [
       Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Expanded(child: Header('Reserve', sub: rtab == 'Events' ? 'What\'s happening across PCD.' : 'Book any PCD table. Synced with OpenTable and Resy.')),
+        Expanded(child: Header('Reserve', sub: rtab == 'Events' ? 'What\'s happening across PCD.' : 'Book any PCD table. Live from OpenTable.')),
         _conciergePill(context),
       ]),
       const SizedBox(height: 14),
@@ -342,7 +393,7 @@ class _ReserveState extends ConsumerState<ReserveScreen> {
           const SizedBox(height: 14),
         ],
         Row(children: [
-          for (final (i, label) in const ['Tonight', '2 guests', '7:30 PM'].indexed) ...[
+          for (final (i, label) in ['Tonight', '$party ${party == 1 ? 'guest' : 'guests'}', 'Any time'].indexed) ...[
             if (i > 0) const SizedBox(width: 8),
             Expanded(
               child: Container(
@@ -374,7 +425,7 @@ class _ReserveState extends ConsumerState<ReserveScreen> {
         ),
         const SizedBox(height: 14),
         Wrap(spacing: 8, runSpacing: 8, children: [
-          for (final c in const ['All', 'Steak', 'Italian', 'Sushi', 'Bar']) Chip2(c, on: c == cat, h: 36, size: 13, pad: 14, onTap: () => setState(() => cat = c)),
+          for (final c in cats) Chip2(c, on: c == cat, h: 36, size: 13, pad: 14, onTap: () => setState(() => cat = c)),
         ]),
         const SizedBox(height: 4),
         for (final r in shown.where((r) => _q.isEmpty || r.name.toLowerCase().contains(_q.toLowerCase())))
@@ -388,7 +439,7 @@ class _ReserveState extends ConsumerState<ReserveScreen> {
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Tx(r.name, size: 15, w: w6),
                   Tx(r.type, size: 12, c: C.dim),
-                  Tx(r.soon ? 'Coming 2027 · Walled Lake' : 'The Cut: 10% off food · earn points', size: 11, c: C.mute),
+                  Tx(r.soon ? 'Coming soon' : 'Earn The Cut points on every visit', size: 11, c: C.mute),
                 ]),
               ),
               const SizedBox(width: 8),
@@ -396,12 +447,7 @@ class _ReserveState extends ConsumerState<ReserveScreen> {
                 if (r.soon) {
                   setState(() => notify = true);
                 } else {
-                  setState(() {
-                    sel = restaurants.indexOf(r);
-                    step = 'book';
-                    ai = null;
-                    tcBook = null;
-                  });
+                  _open(r);
                 }
               }),
             ]),
@@ -433,11 +479,11 @@ class _ReserveState extends ConsumerState<ReserveScreen> {
                     Tx('Nara Sushi & Hibachi Steakhouse', size: 12, c: C.dim),
                   ]),
                 ),
-                Pill('Reserve', h: 40, size: 12, w: w7, ls: 1, expand: false, pad: 16, onTap: () => setState(() {
-                      rtab = 'Tables';
-                      sel = 3;
-                      step = 'book';
-                    })),
+                Pill('Reserve', h: 40, size: 12, w: w7, ls: 1, expand: false, pad: 16, onTap: () {
+                  rtab = 'Tables';
+                  final nara = vs.where((v) => v.key == 'nara' || v.name.startsWith('Nara')).firstOrNull;
+                  if (nara != null) _open(nara);
+                }),
               ]),
             ),
           ]),
@@ -515,27 +561,227 @@ class _ReserveState extends ConsumerState<ReserveScreen> {
           ),
       ]);
 
+  static const _wd = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  static const _mo = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  String _dayLabel(DateTime x) {
+    final t = DateTime.now();
+    final d0 = DateTime(t.year, t.month, t.day);
+    final diff = x.difference(d0).inDays;
+    if (diff == 0) return 'Tonight';
+    if (diff == 1) return 'Tomorrow';
+    return '${_wd[x.weekday - 1]}, ${_mo[x.month - 1]} ${x.day}';
+  }
+
+  String _ymd(DateTime x) => '${x.year}-${x.month.toString().padLeft(2, '0')}-${x.day.toString().padLeft(2, '0')}';
+
+  Future<Json> _availability() {
+    final k = '${r.storeId}|${_ymd(day)}|$party';
+    if (k != _availKey || _avail == null) {
+      _availKey = k;
+      _avail = api.availability(r.storeId!, day, party);
+    }
+    return _avail!;
+  }
+
+  /// Asks for a name and phone when someone books without an account.
+  Future<bool> _ensureGuest() async {
+    final l = ref.read(liveProvider);
+    if (l.canTransact) return true;
+    final name = TextEditingController(), phone = TextEditingController(), email = TextEditingController();
+    String? e;
+    final ok = await pcdSheet<bool>(
+      context,
+      (c) => StatefulBuilder(
+        builder: (c, set) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          const DotTitle('Who\'s the table for', size: 22, h: 1.25),
+          const SizedBox(height: 6),
+          Tx('The restaurant uses this to reach you about the booking. Members can sign in on The Cut instead.', size: 13, c: C.dim, h: 1.45),
+          const SizedBox(height: 14),
+          Field(controller: name, hint: 'Full name', h: 48, autofill: const [AutofillHints.name]),
+          const SizedBox(height: 10),
+          Field(controller: phone, hint: 'Mobile number', h: 48, keyboard: TextInputType.phone, autofill: const [AutofillHints.telephoneNumberNational]),
+          const SizedBox(height: 10),
+          Field(controller: email, hint: 'Email (for your confirmation)', h: 48, keyboard: TextInputType.emailAddress, autofill: const [AutofillHints.email]),
+          if (e != null) Padding(padding: const EdgeInsets.only(top: 10), child: Tx(e!, size: 13, c: C.red)),
+          const SizedBox(height: 14),
+          Pill('Continue', onTap: () async {
+            if (name.text.trim().length < 2 || phone.text.replaceAll(RegExp(r'\D'), '').length < 10) {
+              set(() => e = 'Enter your name and a 10-digit mobile number.');
+              return;
+            }
+            try {
+              await ref.read(liveProvider.notifier).continueAsGuest(name: name.text.trim(), phone: phone.text.trim(), email: email.text.trim().isEmpty ? null : email.text.trim());
+              if (c.mounted) Navigator.pop(c, true);
+            } catch (x) {
+              set(() => e = QsrApiException.from(x).friendly);
+            }
+          }),
+          const SizedBox(height: 10),
+          Pill('Sign in instead', outline: true, onTap: () {
+            Navigator.pop(c, false);
+            context.go('/cut');
+          }),
+        ]),
+      ),
+    );
+    return ok == true;
+  }
+
+  Future<void> _confirm() async {
+    if (slot == null) {
+      setState(() => err = 'Pick a time first.');
+      return;
+    }
+    if (!await _ensureGuest()) return;
+    setState(() {
+      busy = true;
+      err = null;
+    });
+    try {
+      final card = tcBook ?? ref.read(pcdProvider).tableCard;
+      final notesText = [notes.text.trim(), if (card) 'Table card: please set the member table card.'].where((e) => e.isNotEmpty).join(' ');
+      var res = await ref.read(liveProvider.notifier).book({
+        'store_id': r.storeId,
+        'start_at': slot,
+        'party_size': party,
+        if (occ != 'None') 'occasion': occ,
+        if (seat != 'No preference') 'seating_preference': seat,
+        if (notesText.isNotEmpty) 'special_request': notesText,
+        'idempotency_key': bookingKey,
+      });
+      if (res['status'] == 'PENDING_PAYMENT' && res['checkout'] is Map && mounted) {
+        final paid = await runToastCheckout(context, asJson(res['checkout']), title: 'Deposit · ${r.name} · ${_dayLabel(day)} $slotLabel');
+        res = await api.reservation('${res['id']}', guestToken: ref.read(liveProvider).signedIn ? null : ref.read(liveProvider).guestToken);
+        if (paid?['status'] != 'PAID') {
+          setState(() => err = 'The deposit was not paid, so the table was not booked.');
+          return;
+        }
+      }
+      await ref.read(liveProvider.notifier).refresh(quiet: true);
+      setState(() {
+        booked = res;
+        step = 'done';
+        bookingKey = const Uuid().v4();
+      });
+    } catch (e) {
+      final m = QsrApiException.from(e).friendly;
+      setState(() {
+        err = m;
+        if (m.contains('just taken')) _avail = null;
+      });
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
   Widget _book(BuildContext context, PcdState s, {Key? key}) {
+    final l = ref.watch(liveProvider);
     final card = tcBook ?? s.tableCard;
-    final who = s.guest ? 'Jordan' : 'Rachel';
+    final who = l.first.isEmpty ? 'there' : l.first;
     final replies = {
       'occ': 'Tell me the occasion and I\'ll let the ${r.name} team know before you arrive.',
-      'allergy': 'Tell me what to avoid. I\'ll add it to your booking and send it to the kitchen.',
-      'order': 'I\'ll pull a few picks from the ${r.name} menu based on your past visits and send them with your confirmation.',
-      'pre': 'Done. I\'ll have your order from ${r.name} started when you check in, so it hits the table soon after you sit. Review it below.',
-      'time': 'For $p guests, $t works. Want me to hold a booth with your Diamond priority seating?',
+      'allergy': 'Add it under Special Requests below and it goes straight to the kitchen with your booking.',
+      'order': 'Ask me "what should I order at ${r.name}" and I\'ll give you the team\'s favorites.',
+      'pre': 'You can order ahead from the Order tab and pick it up, or ask your server when you sit down.',
+      'time': 'Every time shown below is open right now on OpenTable. Earlier tables are usually quieter.',
     };
     final gap = const SizedBox(height: 18);
+    final today = DateTime.now();
+    final days = [for (var i = 0; i < 14; i++) DateTime(today.year, today.month, today.day + i)];
     return ListView(key: key, padding: EdgeInsets.fromLTRB(20, topPad(context), 20, 24), children: [
       Header(r.name, sub: r.type, back: true, onBack: () => setState(() => step = 'list')),
       gap,
       Pic(r.img, h: 170, w: double.infinity, r: 16),
       gap,
-      _opts('Date', const ['Tonight', 'Sat, Dec 12', 'Sun, Dec 13', 'Mon, Dec 14'], d, (v) => setState(() => d = v)),
+      const Kicker('Date'),
+      const SizedBox(height: 8),
+      SizedBox(
+        height: 42,
+        child: ListView(scrollDirection: Axis.horizontal, children: [
+          for (final x in days)
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: Chip2(_dayLabel(x), on: _ymd(x) == _ymd(day), h: 42, size: 13, w: w6, onTap: () => setState(() {
+                    day = x;
+                    slot = null;
+                  })),
+            ),
+        ]),
+      ),
       gap,
-      _opts('Guests', const ['1', '2', '3', '4', '5', '6+'], p, (v) => setState(() => p = v)),
-      gap,
-      _opts('Time', const ['6:30 PM', '7:00 PM', '7:30 PM', '7:45 PM', '8:15 PM', '8:45 PM'], t, (v) => setState(() => t = v), grid: true),
+      FutureBuilder<Json>(
+        future: _availability(),
+        builder: (context, snap) {
+          final a = snap.data ?? const {};
+          final maxP = (a['max_party'] as num?)?.toInt() ?? 10;
+          final slots = [for (final x in (a['slots'] as List? ?? const [])) asJson(x)];
+          final open = slots.where((x) => x['available'] == true).toList();
+          Widget times;
+          if (snap.connectionState != ConnectionState.done) {
+            times = const Padding(padding: EdgeInsets.symmetric(vertical: 18), child: Center(child: SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2, color: C.ink))));
+          } else if (snap.hasError) {
+            times = Tx(QsrApiException.from(snap.error!).friendly, size: 13, c: C.mute);
+          } else if (a['mode'] == 'OFF') {
+            times = Tx('Online booking isn\'t open at ${r.name} yet.${a['phone'] != null ? ' Call ${a['phone']} to book.' : ''}', size: 13, c: C.mute, h: 1.45);
+          } else if (open.isEmpty) {
+            times = Tx((a['message'] as String?) ?? 'No tables left for $party on ${_dayLabel(day)}. Try another day or party size.', size: 13, c: C.mute, h: 1.45);
+          } else {
+            times = GridView.count(
+              crossAxisCount: 3,
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              mainAxisSpacing: 8,
+              crossAxisSpacing: 8,
+              childAspectRatio: 2.4,
+              children: [
+                for (final x in slots)
+                  Tap(
+                    onTap: x['available'] == true
+                        ? () => setState(() {
+                              slot = '${x['start_at']}';
+                              slotLabel = '${x['label']}';
+                              err = null;
+                            })
+                        : null,
+                    label: '${x['label']}${x['available'] == true ? '' : ', taken'}',
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 150),
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: slot == '${x['start_at']}' ? C.ink : Colors.transparent,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: slot == '${x['start_at']}' ? C.ink : (x['available'] == true ? C.border : C.line)),
+                      ),
+                      child: Tx('${x['label']}', size: 13, w: w6, c: slot == '${x['start_at']}' ? C.bg : (x['available'] == true ? C.ink : C.faint), deco: x['available'] == true ? null : TextDecoration.lineThrough),
+                    ),
+                  ),
+              ],
+            );
+          }
+          return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            const Kicker('Guests'),
+            const SizedBox(height: 8),
+            SizedBox(
+              height: 42,
+              child: ListView(scrollDirection: Axis.horizontal, children: [
+                for (var n = 1; n <= maxP; n++)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: Chip2('$n', on: n == party, h: 42, size: 13, w: w6, onTap: () => setState(() {
+                          party = n;
+                          slot = null;
+                        })),
+                  ),
+              ]),
+            ),
+            if (maxP < 20) Padding(padding: const EdgeInsets.only(top: 6), child: Tx('More than $maxP? Plan it with us under Events → Plan a private event.', size: 12, c: C.dim)),
+            gap,
+            Row(children: [const Expanded(child: Kicker('Time')), if (a['mode'] == 'SIMULATED') Tx('OpenTable · test mode', size: 11, c: C.faint)]),
+            const SizedBox(height: 8),
+            times,
+          ]);
+        },
+      ),
       gap,
       Panel(
         pad: const EdgeInsets.all(14),
@@ -569,10 +815,10 @@ class _ReserveState extends ConsumerState<ReserveScreen> {
               child: Tx(replies[ai] ?? 'Hi $who. Booking ${r.name}? Tap a question or ask me anything.', size: 13, h: 1.45),
             ),
           ),
-          if (ai == 'pre') ...[const SizedBox(height: 10), Pill('Review Order', h: 42, size: 12, w: w7, ls: 1, onTap: () => context.go('/order'))],
+          if (ai == 'pre') ...[const SizedBox(height: 10), Pill('Order Ahead', h: 42, size: 12, w: w7, ls: 1, onTap: () => context.go('/order'))],
           const SizedBox(height: 10),
           Tap(
-            onTap: () => context.push('/concierge'),
+            onTap: () => context.push('/concierge?q=${Uri.encodeComponent(ai == 'order' ? 'What should I order at ${r.name}?' : 'Tell me about ${r.name}')}'),
             label: 'Ask the concierge anything',
             child: Container(
               height: 42,
@@ -587,13 +833,13 @@ class _ReserveState extends ConsumerState<ReserveScreen> {
         ]),
       ),
       gap,
-      _opts('Seating', const ['Booth', 'Table', 'Bar'], seat, (v) => setState(() => seat = v)),
+      _opts('Seating', const ['No preference', 'Booth', 'Table', 'Bar', 'Patio'], seat, (v) => setState(() => seat = v)),
       gap,
-      _opts('Occasion', const ['None', 'Birthday', 'Anniversary', 'Business'], occ, (v) => setState(() => occ = v)),
+      _opts('Occasion', const ['None', 'Birthday', 'Anniversary', 'Date night', 'Business'], occ, (v) => setState(() => occ = v)),
       gap,
       const Kicker('Special Requests'),
       const SizedBox(height: 8),
-      const Field(hint: 'Allergies, a surprise, anything we should know', lines: 3),
+      Field(controller: notes, hint: 'Allergies, a surprise, anything we should know', lines: 3),
       gap,
       Panel(
         r: 14,
@@ -601,10 +847,16 @@ class _ReserveState extends ConsumerState<ReserveScreen> {
         child: Row(children: [
           const Diamond(size: 16),
           const SizedBox(width: 10),
-          Expanded(child: Tx(s.guest ? 'PCD guest: earn points toward The Cut on this visit.' : 'Diamond: priority seating and 10% off food apply.', size: 13, c: C.mute)),
+          Expanded(
+            child: Tx(
+              l.signedIn ? '${l.tierName}: ${l.perks.take(2).join(' · ')}' : 'Join The Cut to earn ${l.earnRate} point for every \$1 on this visit.',
+              size: 13,
+              c: C.mute,
+            ),
+          ),
         ]),
       ),
-      if (!s.guest) ...[
+      if (l.signedIn) ...[
         gap,
         Semantics(
           toggled: card,
@@ -618,7 +870,7 @@ class _ReserveState extends ConsumerState<ReserveScreen> {
                 Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Tx('Table card for this visit', size: 14, w: w6),
-                    Tx('Reserved for The Cut · Diamond Member Rachel Malvich', size: 12, c: C.dim),
+                    Tx('Reserved for The Cut · ${l.tierName} Member ${l.fullName}', size: 12, c: C.dim),
                   ]),
                 ),
                 const SizedBox(width: 12),
@@ -628,20 +880,14 @@ class _ReserveState extends ConsumerState<ReserveScreen> {
           ),
         ),
       ],
+      if (err != null) Padding(padding: const EdgeInsets.only(top: 14), child: Semantics(liveRegion: true, child: Tx(err!, size: 13, c: C.red, align: TextAlign.center))),
       gap,
-      Pill('Confirm Reservation', onTap: () {
-        ref.read(pcdProvider.notifier).edit((dm) {
-          dm['bookings'] = [
-            {'name': r.name, 'img': r.img, 'tableCard': card, 'line': '$d · $t · $p guests'},
-            ...((dm['bookings'] as List?) ?? []),
-          ];
-        });
-        setState(() => step = 'done');
-      }),
+      Pill(busy ? 'Booking…' : (slot == null ? 'Pick a Time' : 'Confirm · ${_dayLabel(day)} · $slotLabel'), onTap: busy || slot == null ? null : _confirm),
     ]);
   }
 
   Widget _done(BuildContext context, {Key? key}) {
+    final b = booked ?? const {};
     Widget sq(String label, VoidCallback onTap) => Expanded(
           child: Tap(
             onTap: onTap,
@@ -654,13 +900,15 @@ class _ReserveState extends ConsumerState<ReserveScreen> {
             ),
           ),
         );
+    final start = DateTime.tryParse('${b['start_at']}')?.toLocal();
+    final line = '${b['local_time'] ?? '${_dayLabel(day)} · $slotLabel'}';
     return ListView(key: key, padding: EdgeInsets.fromLTRB(20, topPad(context), 20, 24), children: [
       const SizedBox(height: 24),
       Center(child: Container(width: 64, height: 64, alignment: Alignment.center, decoration: const BoxDecoration(shape: BoxShape.circle, color: C.ink), child: const Ic(Ic.check, size: 28, color: C.bg, stroke: 2.4))),
       const SizedBox(height: 10),
-      const DotTitle('You\'re booked', size: 26, align: TextAlign.center),
+      DotTitle(b['status'] == 'PENDING' ? 'Requested' : 'You\'re booked', size: 26, align: TextAlign.center),
       const SizedBox(height: 10),
-      Tx('We\'ll remind you one week and two days before.', size: 14, c: C.mute, align: TextAlign.center),
+      Tx('It\'s in OpenTable, so ${r.name} has it. Changes you make there show up here too.', size: 14, c: C.mute, align: TextAlign.center, h: 1.45),
       const SizedBox(height: 24),
       Container(
         clipBehavior: Clip.antiAlias,
@@ -671,20 +919,24 @@ class _ReserveState extends ConsumerState<ReserveScreen> {
             padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
             child: Column(children: [
               KV('Restaurant', r.name, kColor: C.dim, pad: 10),
-              KV('Date', d, kColor: C.dim, pad: 10),
-              KV('Time', t, kColor: C.dim, pad: 10),
-              KV('Guests', p, kColor: C.dim, pad: 10),
-              KV('Seating', seat, kColor: C.dim, pad: 10),
-              KV('Confirmation', '#[000000]', kColor: C.dim, pad: 10, last: true),
+              KV('When', line, kColor: C.dim, pad: 10),
+              KV('Guests', '${b['party_size'] ?? party}', kColor: C.dim, pad: 10),
+              if (b['seating_preference'] != null) KV('Seating', '${b['seating_preference']}', kColor: C.dim, pad: 10),
+              if (b['table_label'] != null) KV('Table', '${b['table_label']}', kColor: C.dim, pad: 10),
+              KV('Confirmation', '${b['confirmation'] ?? 'Pending'}', kColor: C.dim, pad: 10, last: true),
             ]),
           ),
         ]),
       ),
       const SizedBox(height: 18),
       Row(children: [
-        sq('Add to calendar', () => calendarSheet(context, r.name, '$d · $t', r.name)),
+        sq('Add to calendar', () => calendarSheet(context, r.name, line, r.name, start: start)),
         const SizedBox(width: 8),
-        sq('Modify', () => setState(() => step = 'book')),
+        sq('Book another', () => setState(() {
+              step = 'book';
+              slot = null;
+              _avail = null;
+            })),
         const SizedBox(width: 8),
         sq('Directions', () => launchUrl(Uri.parse('https://www.google.com/maps/search/?api=1&query=${Uri.encodeComponent('${r.name} Michigan')}'), mode: LaunchMode.externalApplication)),
       ]),
@@ -719,7 +971,12 @@ class _MyResState extends ConsumerState<MyReservationsScreen> {
   @override
   Widget build(BuildContext context) {
     final s = ref.watch(pcdProvider);
-    final items = upcoming(s);
+    final l = ref.watch(liveProvider);
+    final items = upcoming(s, l);
+    final past = [
+      for (final r in l.reservations)
+        if (!l.upcomingReservations.contains(r)) r,
+    ];
     Widget empty(String a, String b) => Panel(
           dashed: true,
           color: Colors.transparent,
@@ -754,20 +1011,20 @@ class _MyResState extends ConsumerState<MyReservationsScreen> {
       if (tab == 'Upcoming') ...[
         for (final it in items) BookingCard(it, key: ValueKey('${it.name}|${it.line}')),
         if (items.isEmpty) empty('Nothing booked yet.', 'Your tables and event RSVPs will live here.'),
-      ] else if (s.dined.isEmpty)
-        empty('No past visits yet.', 'After you dine with us, your visits and receipts show here.')
+      ] else if (past.isEmpty)
+        empty('No past visits yet.', 'After you dine with us, your visits show here.')
       else
-        for (final v in s.dined)
+        for (final v in past)
           Panel(
             pad: const EdgeInsets.all(12),
             child: Row(children: [
-              Pic(v['img'] as String, w: 60, h: 60, r: 12),
+              Pic(venueImg(v['store_id'] as String?), w: 60, h: 60, r: 12),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Tx('Visited', size: 11, w: w7, ls: 2, upper: true, c: C.dim),
-                  Tx(v['name'] as String, size: 15, w: w6),
-                  Tx((v['line'] ?? '') as String, size: 12, c: C.dim),
+                  Tx(switch ('${v['status']}') { 'CANCELLED' => 'Cancelled', 'NO_SHOW' => 'Missed', 'FAILED' => 'Not booked', _ => 'Visited' }, size: 11, w: w7, ls: 2, upper: true, c: C.dim),
+                  Tx('${v['store_name']}', size: 15, w: w6),
+                  Tx('${v['local_time']} · ${v['party_size']} guests', size: 12, c: C.dim),
                 ]),
               ),
             ]),

@@ -226,4 +226,51 @@ class CustomerApi {
 
   Future<Json> issueWalletPass(String platform) async =>
       asJson(await _rpc<Object?>('issue_wallet_pass', {'p_brand_id': brandId, 'p_platform': platform}));
+
+  // ---------- app settings (branding, holiday themes, content, concierge, features) ----------
+  Future<Json> appConfig() async => asJson(await _rpc<Object?>('app_config', {'p_brand_id': brandId}));
+
+  // ---------- Toast hosted checkout ----------
+  Future<Json> checkoutStatus(String sessionRef) async => asJson(await _rpc<Object?>('checkout_status', {'p_session_ref': sessionRef}));
+
+  /// Simulated checkouts only (the Toast sandbox stand-in). outcome: PAID, DECLINED or CANCELLED.
+  Future<Json> checkoutSimulate(String sessionRef, String outcome) async =>
+      asJson(await _rpc<Object?>('checkout_simulate', {'p_session_ref': sessionRef, 'p_outcome': outcome}));
+
+  Future<Json> checkoutCancel(String sessionRef) async => asJson(await _rpc<Object?>('checkout_cancel', {'p_session_ref': sessionRef}));
+
+  /// Live checkouts: opens (action create) or re-checks with Toast (action verify) through the toast-checkout function.
+  Future<Json> checkoutLive(String sessionRef, String action) => guard(() async {
+        final r = await _client.functions.invoke('toast-checkout', body: {'action': action, 'session_ref': sessionRef});
+        final d = asJson(r.data);
+        if (d['error'] is String) throw QsrApiException(d['error'] as String);
+        return d;
+      });
+
+  // ---------- reservations (OpenTable) ----------
+  Future<Json> availability(String storeId, DateTime date, int party) async {
+    final d = '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
+    final r = asJson(await _rpc<Object?>('reservation_availability', {'p_store_id': storeId, 'p_date': d, 'p_party_size': party}));
+    if (r['use_function'] == true) {
+      return guard(() async {
+        final f = await _client.functions.invoke('opentable',
+            body: {'action': 'availability', 'brand_id': brandId, 'store_id': storeId, 'date': d, 'party_size': party});
+        return asJson(f.data);
+      });
+    }
+    return r;
+  }
+
+  Future<Json> bookReservation(Json p) async => asJson(await _rpc<Object?>('book_reservation', {'p': {...p, 'brand_id': brandId}}));
+  Future<List<Json>> myReservations({String? guestToken}) async =>
+      asJsonList(await _rpc<Object?>('my_reservations', {'p_brand_id': brandId, 'p_guest_token': guestToken}));
+  Future<Json> reservation(String id, {String? guestToken}) async =>
+      asJson(await _rpc<Object?>('get_reservation', {'p_reservation_id': id, 'p_guest_token': guestToken}));
+  Future<Json> cancelReservation(String id, {String? guestToken, String? reason}) async =>
+      asJson(await _rpc<Object?>('cancel_reservation', {'p_reservation_id': id, 'p_guest_token': guestToken, 'p_reason': reason}));
+
+  // ---------- rewards ----------
+  Future<Json> redeemReward(String rewardId) async =>
+      asJson(await _rpc<Object?>('redeem_reward_voucher', {'p_brand_id': brandId, 'p_reward_id': rewardId}));
+  Future<List<Json>> myVouchers() async => asJsonList(await _rpc<Object?>('my_vouchers', {'p_brand_id': brandId}));
 }

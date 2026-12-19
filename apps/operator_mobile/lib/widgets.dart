@@ -3,6 +3,8 @@ import 'package:design_tokens_kit/design_tokens_kit.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'pcd.dart';
+
 String roleLabel(String role) => switch (role) {
       'BRAND_HQ_ADMIN' => 'Brand HQ',
       'STORE_MANAGER' => 'Store manager',
@@ -34,7 +36,7 @@ class ErrorView extends StatelessWidget {
   final VoidCallback onRetry;
   @override
   Widget build(BuildContext context) => QsrEmptyState(
-        mascot: const PipMascot(mood: PipMood.sorry, size: 80),
+        mascot: Icon(Icons.cloud_off_outlined, size: 44, color: context.qsr.muted),
         title: 'Could not load',
         message: QsrApiException.from(error).friendly,
         action: 'Retry',
@@ -59,21 +61,19 @@ class StatTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tt = Theme.of(context).textTheme;
     final t = context.qsr;
     return Semantics(
       label: '$label: $value',
       excludeSemantics: true,
       child: QsrCard(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
-            if (icon != null) Icon(icon, size: 18, color: tone ?? t.muted),
-            if (icon != null) const SizedBox(width: 6),
-            Expanded(child: Text(label, style: tt.labelMedium?.copyWith(color: t.muted))),
+            Expanded(child: Text(label.toUpperCase(), maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(10, w: w6, ls: 1.8, c: t.muted))),
+            if (icon != null) Icon(icon, size: 16, color: tone ?? t.muted),
           ]),
-          const SizedBox(height: 4),
-          Text(value, style: tt.headlineSmall?.copyWith(color: tone ?? t.ink)),
+          const Spacer(),
+          FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text(value, style: ts(24, w: w7, c: tone ?? t.ink))),
         ]),
       ),
     );
@@ -104,3 +104,53 @@ const refundReasons = {
   'POS_HANDOFF_TIMEOUT': 'Kitchen never got it',
   'COURIER_DAMAGE': 'Courier damage',
 };
+
+/// Section heading in the PCD style: small uppercase tracked label, optional action on the right.
+class SectionTitle extends StatelessWidget {
+  const SectionTitle(this.title, {super.key, this.action, this.onAction});
+  final String title;
+  final String? action;
+  final VoidCallback? onAction;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(top: 10, bottom: 10),
+        child: Row(children: [
+          Expanded(child: Semantics(header: true, child: Kicker(title))),
+          if (action != null)
+            TextButton(
+              onPressed: onAction,
+              style: TextButton.styleFrom(minimumSize: const Size(48, 36), padding: const EdgeInsets.symmetric(horizontal: 8)),
+              child: Text(action!, style: ts(12.5, w: w6, c: context.qsr.ink)),
+            ),
+        ]),
+      );
+}
+
+/// Item photo, or (with no photo) a dark PCD tile with the item's initial.
+class ItemThumb extends StatelessWidget {
+  const ItemThumb({super.key, this.url, required this.name, this.size = 48, this.radius = 10});
+  final String? url;
+  final String name;
+  final double size, radius;
+
+  @override
+  Widget build(BuildContext context) {
+    final src = url;
+    if (src != null && src.isNotEmpty) return MenuImage(url: src, size: size, radius: radius);
+    final t = context.qsr;
+    final initial = name.trim().isEmpty ? '·' : name.trim()[0].toUpperCase();
+    return ExcludeSemantics(
+      child: Container(
+        width: size,
+        height: size,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(color: t.blush, borderRadius: BorderRadius.circular(radius), border: Border.all(color: t.line)),
+        child: Text.rich(
+          TextSpan(text: initial, children: [TextSpan(text: '.', style: TextStyle(color: C.red))]),
+          style: ts(size * 0.38, w: w7, c: t.ink, h: 1),
+        ),
+      ),
+    );
+  }
+}

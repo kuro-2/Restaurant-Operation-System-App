@@ -2,34 +2,54 @@
 // Values come straight from the PCD design export (Poppins, #0B0B0B / #171717, red dot #F70206).
 import 'dart:ui' show ImageFilter;
 
+import 'package:brand_kit/brand_kit.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 
+import 'live.dart' show brandStore;
+
+/// Colour tokens. Each one reads the restaurant's current palette (PCD Kitchen → Branding), so the
+/// whole app recolours when the restaurant changes it, switches light/dark or a holiday theme starts.
 class C {
-  static const black = Color(0xFF0B0B0B);
-  static const bg = Color(0xFF171717);
-  static const nav = Color(0xFF111111);
-  static const card = Color(0xFF222222);
-  static const line = Color(0xFF2E2E2E);
-  static const border = Color(0xFF3A3A3A);
-  static const track = Color(0xFF333333);
-  static const ink = Color(0xFFF3F3F2);
-  static const soft = Color(0xFFE6E6E3);
-  static const mute = Color(0xFFC9C9C6);
-  static const dim = Color(0xFFA3A3A0);
-  static const faint = Color(0xFF6B6B68);
-  static const red = Color(0xFFF70206);
+  static const black = LiveColor('black');
+  static const bg = LiveColor('bg');
+  static const nav = LiveColor('nav');
+  static const card = LiveColor('card');
+  static const raised = LiveColor('raised');
+  static const line = LiveColor('line');
+  static const border = LiveColor('border');
+  static const track = LiveColor('track');
+  static const ink = LiveColor('ink');
+  static const soft = LiveColor('soft');
+  static const mute = LiveColor('mute');
+  static const dim = LiveColor('dim');
+  static const faint = LiveColor('faint');
+  static const red = LiveColor('accent');
+  static const onRed = LiveColor('on_accent');
+  static const gold = LiveColor('gold');
+  static const success = LiveColor('success');
   static const white = Color(0xFFFFFFFF);
 }
+
+/// Fonts the restaurant picked (display for headings, body for everything else).
+class F {
+  static String display = 'Poppins';
+  static String body = 'Poppins';
+  static bool titleDot = true;
+}
+
+String _brandLogo() => brandStore.config.logoUrl;
+String _brandMark() => brandStore.config.markUrl;
 
 /// Asset path for a file from the design export.
 String pa(String file) => 'assets/pcd/$file';
 
 class A {
-  static const logo = 'd4cb1bf237420c2b255c51825cfddeff.png';
-  static const appIcon = 'f7468b0926216ac0301ce86218b557c5.png';
+  /// The restaurant's logo and mark (PCD Kitchen → Branding); bundled files or uploaded images.
+  static String get logo => _brandLogo();
+  static String get appIcon => _brandMark();
   static const cutLogo = '14e61d16c3f32965f605a93d22a2819a.png';
   static const editLogo = '6fdbc259281447d5cefd1a4dd353b036.png';
   static const prima = 'a0b854c9f0af79bae98ec20e4d72f135.png';
@@ -40,8 +60,9 @@ class A {
   static const steakPoster = '186479e8248588de3d15e9e901d2bb60.jpg';
 }
 
-TextStyle ts(double size, {FontWeight w = FontWeight.w400, Color c = C.ink, double? ls, double? h, TextDecoration? deco}) =>
-    GoogleFonts.poppins(fontSize: size, fontWeight: w, color: c, letterSpacing: ls, height: h, decoration: deco, decorationColor: c);
+TextStyle ts(double size, {FontWeight w = FontWeight.w400, Color c = C.ink, double? ls, double? h, TextDecoration? deco, bool display = false}) =>
+    brandFont(display || (size >= 20 && w.value >= 600) ? F.display : F.body,
+        TextStyle(fontSize: size, fontWeight: w, color: c, letterSpacing: ls, height: h, decoration: deco, decorationColor: c));
 
 const w4 = FontWeight.w400, w5 = FontWeight.w500, w6 = FontWeight.w600, w7 = FontWeight.w700;
 
@@ -70,9 +91,9 @@ class DotTitle extends StatelessWidget {
   final TextAlign? align;
   @override
   Widget build(BuildContext context) => Text.rich(
-        TextSpan(text: text, children: [TextSpan(text: '.', style: ts(size, w: w7, c: C.red, h: h))]),
+        TextSpan(text: text, children: [if (F.titleDot) TextSpan(text: '.', style: ts(size, w: w7, c: C.red, h: h))]),
         textAlign: align,
-        style: ts(size, w: w7, h: h),
+        style: ts(size, w: w7, h: h, display: true),
       );
 }
 
@@ -441,16 +462,19 @@ class Pic extends StatelessWidget {
   Widget build(BuildContext context) {
     final dpr = MediaQuery.devicePixelRatioOf(context);
     final cw = (w != null && w!.isFinite) ? (w! * dpr).round() : null;
-    Widget img = Image.asset(
-      pa(file),
-      width: w,
-      height: h,
-      fit: fit,
-      alignment: align,
-      cacheWidth: cw,
-      gaplessPlayback: true,
-      errorBuilder: (_, _, _) => Container(width: w, height: h, color: C.card),
-    );
+    final src = file.startsWith('asset:') ? file.substring(6) : file;
+    Widget img = src.startsWith('https://')
+        ? Image.network(src, width: w, height: h, fit: fit, alignment: align, cacheWidth: cw, gaplessPlayback: true, errorBuilder: (_, _, _) => Container(width: w, height: h, color: C.card))
+        : Image.asset(
+            pa(src),
+            width: w,
+            height: h,
+            fit: fit,
+            alignment: align,
+            cacheWidth: cw,
+            gaplessPlayback: true,
+            errorBuilder: (_, _, _) => Container(width: w, height: h, color: C.card),
+          );
     if (gray) {
       img = ColorFiltered(
         colorFilter: const ColorFilter.matrix([0.2126, 0.7152, 0.0722, 0, 0, 0.2126, 0.7152, 0.0722, 0, 0, 0.2126, 0.7152, 0.0722, 0, 0, 0, 0, 0, 1, 0]),
@@ -651,3 +675,6 @@ class Header extends StatelessWidget {
         if (trailing != null) ...[const SizedBox(width: 12), trailing!],
       ]);
 }
+
+/// Opens the phone dialer.
+void launchTel(String phone) => launchUrl(Uri.parse('tel:${phone.replaceAll(RegExp(r'[^0-9+]'), '')}'));

@@ -1,5 +1,5 @@
 name: operator_mobile
-description: "Pip's restaurant app: kitchen board, rush controls, menu, offers, refunds, POS and branding."
+description: "Prime Concepts Detroit restaurant app: kitchen board, rush controls, menu, offers, refunds, POS and branding."
 publish_to: 'none'
 version: 1.0.0+1
 resolution: workspace
@@ -23,6 +23,11 @@ dependencies:
   api_contracts: any
   toast_modifier_engine: any
   payment_port: any
+  google_fonts: ^9.0.0
+  brand_kit: any
+  concierge_engine: any
+  flutter_svg: any
+  video_player: ^2.14.1
 
 dev_dependencies:
   flutter_test:
@@ -31,3 +36,5 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/pcd/

@@ -1,0 +1,11 @@
+name: concierge_engine
+description: Search-based concierge for the PCD apps. Knowledge base + BM25 retrieval + intent and slot understanding + multi-turn memory. No language model, no network.
+publish_to: none
+version: 1.0.0
+resolution: workspace
+
+environment:
+  sdk: ^3.14.0
+
+dev_dependencies:
+  test: ^1.25.0

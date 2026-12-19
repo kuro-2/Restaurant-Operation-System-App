@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../live.dart';
 import '../ui.dart';
 
 class _Story {
@@ -11,9 +12,24 @@ class _Story {
   final String cat, kick, h1, h2, body, img, alt;
   final String? cta, href;
   final bool apply;
+
+  static _Story fromJson(Map<String, dynamic> j) => _Story('${j['cat'] ?? 'Stories'}', '${j['kick'] ?? ''}', '${j['h1'] ?? j['title'] ?? ''}', '${j['h2'] ?? ''}', '${j['body'] ?? ''}',
+      '${j['img'] ?? ''}', '${j['alt'] ?? j['h1'] ?? ''}', cta: j['cta'] as String?, href: j['href'] as String?, apply: j['apply'] == true);
 }
 
-const _stories = [
+/// Stories and specials come from PCD Kitchen → Content (edit_stories / edit_specials); the
+/// design's own copy is the fallback.
+List<_Story> get _stories {
+  final l = brandStore.config.list('edit_stories');
+  return l == null || l.isEmpty ? _defaultStories : [for (final j in l) _Story.fromJson(j)];
+}
+
+List<(String, String, String, String)> get _specials {
+  final l = brandStore.config.list('edit_specials');
+  return l == null || l.isEmpty ? _defaultSpecials : [for (final j in l) ('${j['spot'] ?? ''}', '${j['name'] ?? ''}', '${j['desc'] ?? ''}', '${j['img'] ?? ''}')];
+}
+
+const _defaultStories = [
   _Story('Openings', 'Opening December', 'Everybody knows', 'your name.',
       'Stoli’s West Bloomfield, our neighborhood tavern named for our own Stoli, opens this December at 6203 Orchard Lake Rd. The Double Smashed Burger, pool, darts, trivia Tuesdays and a 13th Hour late-night menu.',
       'a22ecaa9f54868b5089ab213f27e8f82.jpg', 'Stoli’s West Bloomfield', cta: 'eatatstolis.com', href: 'https://eatatstolis.com/'),
@@ -37,13 +53,19 @@ const _stories = [
       '553646a43a593277092d8ab8dfe33d8e.jpg', 'An Aurora Italiana chef smiling on the line', cta: 'Join the 500+', apply: true),
 ];
 
-const _specials = [
+const _defaultSpecials = [
   ('Aurora Italiana · West Bloomfield', 'Pan Seared Halibut', 'Pan-seared halibut accompanied with sweet corn, fresh spinach, cherry tomatoes and a creamy saffron sauce.', '3454a777b15ef5f6053dd09dd46928b7.jpg'),
   ('Aurora Italiana · West Bloomfield', 'Costolette d’Agnello con Risotto',
       'Char-broiled Colorado lamb chops paired with a velvety red wine-braised lamb ragù risotto, finished with butter, Parmesan cheese and lamb mint jus.', '4532ef933bdfb1cbb84c2b2ac6f582fc.jpg'),
   ('Sexy Steak · Detroit', 'Lobster Fra Diavolo', '5 oz split South African lobster tail, lobster chunks simmered in our spicy tomato pan sauce tossed with spaghetti.', '46a76d5dea660cb27df973dc73a17747.jpg'),
   ('Sexy Steak · Detroit', 'Crab Grilled Oysters', 'Fresh oysters topped with lump crab, seasoned bread crumbs, garlic butter and grilled to perfection.', '342cb5b52c4be3d2edea561df1d4b3bf.jpg'),
 ];
+
+String _month() {
+  const m = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  final d = DateTime.now();
+  return '${m[d.month - 1]} ${d.year}';
+}
 
 class EditScreen extends StatefulWidget {
   const EditScreen({super.key});
@@ -62,7 +84,7 @@ class _EditState extends State<EditScreen> {
       Row(children: [
         BackBtn(size: 40, onTap: () => context.go('/home')),
         const Spacer(),
-        const Kicker('December 2026'),
+        Kicker(_month()),
       ]),
       Container(
         height: 430,

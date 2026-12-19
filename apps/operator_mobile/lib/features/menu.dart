@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../pcd.dart';
 import '../state.dart';
 import '../widgets.dart';
 import 'menu_setup.dart';
@@ -18,7 +19,7 @@ class MenuTab extends ConsumerWidget {
       length: 3,
       child: Scaffold(
         appBar: AppBar(
-          title: const Text('Menu & offers'),
+          title: const PcdTitle('Menu & offers'),
           actions: [IconButton(tooltip: 'Refresh', onPressed: () => ref.invalidate(menuProvider), icon: const Icon(Icons.refresh))],
           bottom: const TabBar(tabs: [Tab(text: 'Items'), Tab(text: 'Offers'), Tab(text: 'Rewards')]),
         ),
@@ -189,7 +190,7 @@ class _ItemRow extends ConsumerWidget {
         onTap: () => _sheet(context, ref),
         semanticLabel: '${item['name']}, $label, ${formatCents(asInt(item['price_cents']))}',
         child: Row(children: [
-          MenuImage(url: item['image_url'] as String?, artKey: item['art_key'] as String?, size: 48, radius: 10),
+          ItemThumb(url: item['image_url'] as String?, name: item['name'] as String? ?? '', size: 48, radius: 10),
           const SizedBox(width: 10),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -235,7 +236,7 @@ class _ItemRow extends ConsumerWidget {
             child: SingleChildScrollView(
               child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                 Row(children: [
-                  MenuImage(url: item['image_url'] as String?, artKey: item['art_key'] as String?, size: 56, radius: 12),
+                  ItemThumb(url: item['image_url'] as String?, name: item['name'] as String? ?? '', size: 56, radius: 12),
                   const SizedBox(width: 12),
                   Expanded(child: Text(item['name'] as String, style: tt.titleLarge)),
                 ]),
@@ -347,7 +348,7 @@ class _Promos extends ConsumerWidget {
               padding: const EdgeInsets.all(12),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Row(children: [
-                  FoodArt(p['art_key'] as String?, size: 40),
+                  ItemThumb(name: p['title'] as String? ?? '', size: 40),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../live.dart';
 import '../state.dart';
 import '../ui.dart';
 import 'reserve.dart' show calendarSheet;
@@ -24,9 +25,9 @@ class _SocialState extends ConsumerState<SocialRsvpScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final s = ref.watch(pcdProvider);
-    final who = s.guest ? 'Jordan Ellis' : 'Rachel Malvich · Diamond';
-    final first = s.guest ? 'Jordan' : 'Rachel';
+    final l = ref.watch(liveProvider);
+    final who = l.signedIn ? '${l.fullName} · ${l.tierName}' : (l.fullName.isEmpty ? 'Guest' : l.fullName);
+    final first = l.first.isEmpty ? 'there' : l.first;
     return Scaffold(
       backgroundColor: C.bg,
       body: AnimatedSwitcher(

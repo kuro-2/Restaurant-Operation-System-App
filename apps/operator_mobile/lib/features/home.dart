@@ -3,6 +3,7 @@ import 'package:design_tokens_kit/design_tokens_kit.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../pcd.dart';
 import '../state.dart';
 import '../widgets.dart';
 
@@ -15,10 +16,7 @@ class HomeTab extends ConsumerWidget {
     final dash = ref.watch(dashboardProvider);
     return Scaffold(
       appBar: AppBar(
-        title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(ctx.store['name'] as String),
-          Text('${ctx.name} · ${roleLabel(ctx.role)}', style: Theme.of(context).textTheme.bodySmall),
-        ]),
+        title: PcdTitle(ctx.store['name'] as String, sub: '${ctx.name} · ${roleLabel(ctx.role)}'),
         actions: [IconButton(tooltip: 'Refresh', onPressed: () => ref.invalidate(dashboardProvider), icon: const Icon(Icons.refresh))],
       ),
       body: RefreshIndicator(
@@ -45,6 +43,7 @@ class _Dashboard extends ConsumerWidget {
     final accepting = state['accepting'] == true;
     final api = ref.read(opApiProvider);
     final canControl = ctx.atLeast('SHIFT_LEAD');
+    final live = t.brightness == Brightness.dark ? const Color(0xFF2BD07A) : t.success;
     final snoozed = asDate(store['snooze_until'])?.isAfter(DateTime.now()) ?? false;
 
     Future<void> controls({bool? isOpen, int? snooze, int? busy}) async {
@@ -54,15 +53,21 @@ class _Dashboard extends ConsumerWidget {
 
     return ListView(padding: const EdgeInsets.all(16), children: [
       QsrCard(
-        color: accepting ? t.success : t.chili,
         child: Row(children: [
-          Icon(accepting ? Icons.check_circle : Icons.pause_circle, color: accepting ? t.onSuccess : t.onChili, size: 32),
-          const SizedBox(width: 12),
+          Container(
+            width: 44,
+            height: 44,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(shape: BoxShape.circle, color: (accepting ? t.success : t.chili).withValues(alpha: 0.18)),
+            child: Dot(color: accepting ? live : C.red, size: 12),
+          ),
+          const SizedBox(width: 14),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(accepting ? 'Taking online orders' : 'Not taking orders', style: tt.titleMedium?.copyWith(color: accepting ? t.onSuccess : t.onChili)),
-              Text(accepting ? 'Quoted ready time ~${state['eta_minutes']} min · ${state['active_orders'] ?? 0} active' : (state['reason'] as String? ?? ''),
-                  style: tt.bodySmall?.copyWith(color: accepting ? t.onSuccess : t.onChili)),
+              Kicker(accepting ? 'Live' : 'Paused', color: accepting ? live : C.red, size: 10),
+              const SizedBox(height: 2),
+              Text(accepting ? 'Taking online orders' : 'Not taking orders', style: tt.titleMedium),
+              Text(accepting ? 'Quoted ready time ~${state['eta_minutes']} min · ${state['active_orders'] ?? 0} active' : (state['reason'] as String? ?? ''), style: tt.bodySmall),
             ]),
           ),
           if (canControl)
@@ -101,7 +106,7 @@ class _Dashboard extends ConsumerWidget {
       ]),
       if (canControl) ...[
         const SizedBox(height: 20),
-        QsrSectionTitle('Rush controls'),
+        SectionTitle('Rush controls'),
         Text('Pause online orders', style: tt.titleSmall),
         const SizedBox(height: 6),
         Wrap(spacing: 8, runSpacing: 8, children: [
@@ -128,10 +133,10 @@ class _Dashboard extends ConsumerWidget {
         if (ctx.atLeast('STORE_MANAGER')) _CapacityCard(storeId: ctx.storeId),
       ],
       const SizedBox(height: 20),
-      QsrSectionTitle('Sold out right now'),
+      SectionTitle('Sold out right now'),
       if (asStrings(d['sold_out']).isEmpty) Text('Everything is in stock.', style: tt.bodyMedium) else Wrap(spacing: 6, runSpacing: 6, children: [for (final s in asStrings(d['sold_out'])) QsrBadge(s)]),
       const SizedBox(height: 20),
-      QsrSectionTitle('Top items (7 days)'),
+      SectionTitle('Top items (7 days)'),
       for (final i in asJsonList(d['top_items']))
         ListTile(contentPadding: EdgeInsets.zero, dense: true, title: Text(i['name'] as String), trailing: Text('${i['qty']} sold')),
       if (asJsonList(d['top_items']).isEmpty) Text('No sales yet this week.', style: tt.bodyMedium),

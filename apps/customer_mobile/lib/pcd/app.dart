@@ -1,7 +1,11 @@
 // The Prime Concepts Detroit app: routes and the bottom navigation.
+import 'dart:convert';
+
+import 'package:brand_kit/brand_kit.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'screens/concierge.dart';
 import 'screens/cut.dart';
@@ -14,6 +18,7 @@ import 'screens/profile.dart';
 import 'screens/reserve.dart';
 import 'screens/social.dart';
 import 'screens/wallet.dart';
+import 'live.dart';
 import 'state.dart';
 import 'ui.dart';
 
@@ -58,7 +63,7 @@ final pcdRouter = GoRouter(
         GoRoute(path: '/home', pageBuilder: (_, s) => _fade(s, const HomeScreen())),
         GoRoute(path: '/reserve', pageBuilder: (_, s) => _fade(s, ReserveScreen(start: s.uri.queryParameters['view']))),
         GoRoute(path: '/reserve/mine', pageBuilder: (_, s) => _slide(s, const MyReservationsScreen())),
-        GoRoute(path: '/order', pageBuilder: (_, s) => _fade(s, OrderScreen(key: ValueKey(s.uri.query), start: s.uri.queryParameters['track'] == '1' ? 'track' : null))),
+        GoRoute(path: '/order', pageBuilder: (_, s) => _fade(s, OrderScreen(key: ValueKey(s.uri.query), storeId: s.uri.queryParameters['store'], start: s.uri.queryParameters['track'] == '1' ? 'track' : null))),
         GoRoute(path: '/edit', pageBuilder: (_, s) => _fade(s, const EditScreen())),
         GoRoute(path: '/cut', pageBuilder: (_, s) => _fade(s, const _ByWho(member: CutScreen(), guest: GuestCutScreen()))),
         GoRoute(path: '/wallet', pageBuilder: (_, s) => _slide(s, const _ByWho(member: WalletScreen(), guest: GuestWalletScreen()))),
@@ -99,6 +104,7 @@ class NavBar extends ConsumerWidget {
   final int? current;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    ref.watch(liveProvider.select((l) => l.signedIn)); // starts the account connection
     final member = !ref.watch(pcdProvider.select((s) => s.guest)); // the design hides the diamond only for guests
     final bottom = MediaQuery.viewPaddingOf(context).bottom;
     Widget item(int k, String label, Widget icon, String to) {
@@ -125,23 +131,25 @@ class NavBar extends ConsumerWidget {
     }
 
     Color col(int k) => current == k ? C.ink : C.dim;
+    final cfg = brandStore.config;
+    String label(String k, String d) => cfg.text('nav_$k', d);
     return Container(
       padding: EdgeInsets.fromLTRB(6, 10, 6, bottom > 0 ? bottom + 6 : 30),
       decoration: const BoxDecoration(color: C.nav, border: Border(top: BorderSide(color: C.line))),
       child: Row(children: [
-        item(0, 'Home', Ic(Ic.home, color: col(0)), '/home'),
-        item(1, 'Reserve', Ic(Ic.calendar, color: col(1)), '/reserve'),
-        item(2, 'Order', Ic(Ic.bag, color: col(2)), '/order'),
-        item(3, 'The Edit', Ic(Ic.edit, color: col(3)), '/edit'),
-        item(
+        item(0, label('home', 'Home'), Ic(Ic.home, color: col(0)), '/home'),
+        if (cfg.feature('reservations')) item(1, label('reserve', 'Reserve'), Ic(Ic.calendar, color: col(1)), '/reserve'),
+        if (cfg.feature('ordering')) item(2, label('order', 'Order'), Ic(Ic.bag, color: col(2)), '/order'),
+        if (cfg.feature('the_edit')) item(3, label('edit', 'The Edit'), Ic(Ic.edit, color: col(3)), '/edit'),
+        if (cfg.feature('rewards')) item(
           4,
-          'The Cut',
+          label('cut', 'The Cut'),
           Container(
             width: 22,
             height: 22,
             alignment: Alignment.center,
             decoration: BoxDecoration(color: C.red, borderRadius: BorderRadius.circular(6)),
-            child: Tx('C', size: 11, w: w7, c: C.white, h: 1),
+            child: Tx(label('cut', 'The Cut').replaceFirst(RegExp(r'^The\s+'), '').characters.first.toUpperCase(), size: 11, w: w7, c: C.onRed, h: 1),
           ),
           '/cut',
         ),
@@ -150,24 +158,92 @@ class NavBar extends ConsumerWidget {
   }
 }
 
-class PcdApp extends StatelessWidget {
+/// The app. It follows the restaurant's settings live: colours (light and dark), fonts, the holiday
+/// theme and its effects. When any of them change the screens rebuild with the new look.
+class PcdApp extends StatefulWidget {
   const PcdApp({super.key});
   @override
-  Widget build(BuildContext context) => MaterialApp.router(
-        title: 'Prime Concepts Detroit',
-        debugShowCheckedModeBanner: false,
-        routerConfig: pcdRouter,
-        theme: ThemeData(
-          brightness: Brightness.dark,
-          scaffoldBackgroundColor: C.bg,
-          colorScheme: const ColorScheme.dark(primary: C.ink, onPrimary: C.bg, surface: C.bg, onSurface: C.ink, error: C.red),
-          textTheme: ThemeData.dark().textTheme.apply(fontFamily: ts(14).fontFamily, bodyColor: C.ink, displayColor: C.ink),
-          textSelectionTheme: const TextSelectionThemeData(cursorColor: C.ink, selectionColor: Color(0x55F3F3F2), selectionHandleColor: C.ink),
-          splashFactory: NoSplash.splashFactory,
-          highlightColor: Colors.transparent,
+  State<PcdApp> createState() => _PcdAppState();
+}
+
+/// The guest's own light/dark choice (only offered when the restaurant allows it).
+final themeChoice = ValueNotifier<String?>(null);
+
+class _PcdAppState extends State<PcdApp> with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    brandStore.addListener(_changed);
+    themeChoice.addListener(_changed);
+    brandStore.start();
+    SharedPreferences.getInstance().then((p) => themeChoice.value = p.getString('pcdThemeMode'));
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    brandStore.removeListener(_changed);
+    themeChoice.removeListener(_changed);
+    super.dispose();
+  }
+
+  @override
+  void didChangePlatformBrightness() => _changed();
+
+  void _changed() {
+    if (mounted) setState(() {});
+  }
+
+  /// Applies the settings to the colour tokens and fonts. Returns a key that changes with the look.
+  String _apply() {
+    final cfg = brandStore.config;
+    final choice = cfg.allowToggle('customer') ? (themeChoice.value ?? cfg.defaultMode('customer')) : cfg.defaultMode('customer');
+    final dark = switch (choice) {
+      'light' => false,
+      'system' => WidgetsBinding.instance.platformDispatcher.platformBrightness == Brightness.dark,
+      _ => true,
+    };
+    final pal = cfg.palette('customer', dark: dark);
+    final h = cfg.holidayFor('customer');
+    LiveColor.palette = pal;
+    LiveColor.accentOverride = h != null && h.recolor ? h.accent : null;
+    F.display = cfg.displayFont;
+    F.body = cfg.bodyFont;
+    F.titleDot = cfg.titleDot;
+    return [jsonEncode(pal.toJson()), dark, F.display, F.body, F.titleDot, h?.key, h?.accent?.toARGB32()].join('|');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final look = _apply();
+    final cfg = brandStore.config;
+    final dark = LiveColor.palette.dark;
+    final ink = LiveColor.resolve('ink'), bg = LiveColor.resolve('bg'), accent = LiveColor.resolve('accent');
+    final holiday = cfg.holidayFor('customer');
+    return MaterialApp.router(
+      key: ValueKey(look),
+      title: cfg.appName,
+      debugShowCheckedModeBanner: false,
+      routerConfig: pcdRouter,
+      theme: ThemeData(
+        brightness: dark ? Brightness.dark : Brightness.light,
+        scaffoldBackgroundColor: bg,
+        colorScheme: (dark ? const ColorScheme.dark() : const ColorScheme.light()).copyWith(primary: ink, onPrimary: bg, surface: bg, onSurface: ink, error: accent),
+        textTheme: (dark ? ThemeData.dark() : ThemeData.light()).textTheme.apply(fontFamily: ts(14).fontFamily, bodyColor: ink, displayColor: ink),
+        textSelectionTheme: TextSelectionThemeData(cursorColor: ink, selectionColor: ink.withValues(alpha: 0.33), selectionHandleColor: ink),
+        splashFactory: NoSplash.splashFactory,
+        highlightColor: Colors.transparent,
+      ),
+      builder: (context, child) => _PhoneFrame(
+        child: HolidayEffects(
+          theme: holiday,
+          enabled: cfg.holidayEffects && cfg.feature('holiday_effects'),
+          child: child ?? const SizedBox(),
         ),
-        builder: (context, child) => _PhoneFrame(child: child ?? const SizedBox()),
-      );
+      ),
+    );
+  }
 }
 
 /// On a wide browser window the app sits in a phone-width column, like the design.

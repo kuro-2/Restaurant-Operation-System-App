@@ -3,11 +3,14 @@ import 'package:design_tokens_kit/design_tokens_kit.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../pcd.dart';
 import '../state.dart';
 import '../widgets.dart';
 import 'menu_setup.dart';
 import 'orders.dart';
 import 'reports.dart';
+import 'studio/reservations.dart';
+import 'studio/studio.dart';
 import 'team.dart';
 
 class MoreTab extends ConsumerWidget {
@@ -19,7 +22,7 @@ class MoreTab extends ConsumerWidget {
     final count = (ref.watch(bootstrapProvider).value ?? const []).fold<int>(0, (a, m) => a + asJsonList(m['stores']).length);
     void open(Widget page) => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
     return Scaffold(
-      appBar: AppBar(title: const Text('More')),
+      appBar: AppBar(title: const PcdTitle('More')),
       body: ListView(children: [
         ListTile(
           leading: const Icon(Icons.badge_outlined),
@@ -31,8 +34,9 @@ class MoreTab extends ConsumerWidget {
           ListTile(leading: const Icon(Icons.point_of_sale), title: const Text('POS connection'), subtitle: const Text('Connection, item mapping, failures'), onTap: () => open(const PosScreen())),
         if (ctx.atLeast('SHIFT_LEAD'))
           ListTile(leading: const Icon(Icons.storefront_outlined), title: const Text('Store settings & team'), onTap: () => open(const StoreSettingsScreen())),
-        if (ctx.isHq)
-          ListTile(leading: const Icon(Icons.palette_outlined), title: const Text('Brand theme studio'), subtitle: const Text('Colors, corners, mascot · WCAG check before publish'), onTap: () => open(const ThemeStudio())),
+        ListTile(leading: const Icon(Icons.event_seat_outlined), title: const Text('Reservations'), subtitle: const Text('Bookings from the app, OpenTable and phone'), onTap: () => open(const ReservationsBoard())),
+        if (ctx.atLeast('SHIFT_LEAD'))
+          ListTile(leading: const Icon(Icons.auto_awesome_outlined), title: const Text('App studio'), subtitle: const Text('Branding, holiday themes, content, rewards, offers, Toast & OpenTable'), onTap: () => open(const StudioScreen())),
         if (ctx.atLeast('STORE_MANAGER'))
           ListTile(leading: const Icon(Icons.bar_chart), title: const Text('Sales & settlement'), subtitle: const Text('Totals, best sellers, payments, close out a period'), onTap: () => open(const ReportsScreen())),
         if (ctx.atLeast('STORE_MANAGER'))
@@ -109,7 +113,7 @@ class PosScreen extends ConsumerWidget {
     final tt = Theme.of(context).textTheme;
     final t = context.qsr;
     return Scaffold(
-      appBar: AppBar(title: const Text('POS connection'), actions: [IconButton(tooltip: 'Refresh', onPressed: () => ref.invalidate(posProvider), icon: const Icon(Icons.refresh))]),
+      appBar: AppBar(title: const PcdTitle('POS connection'), actions: [IconButton(tooltip: 'Refresh', onPressed: () => ref.invalidate(posProvider), icon: const Icon(Icons.refresh))]),
       body: ref.watch(menuProvider).value?['menu_source'] == 'MANUAL'
           ? ListView(padding: const EdgeInsets.all(16), children: [
               QsrEmptyState(
@@ -153,7 +157,7 @@ class PosScreen extends ConsumerWidget {
           ]),
           const SizedBox(height: 16),
           if (manager) ...[
-            QsrSectionTitle('Settings'),
+            SectionTitle('Settings'),
             SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Send online orders to the POS'), value: pi['auto_send_orders'] == true, onChanged: (v) => setting('auto_send_orders', v)),
             SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Auto-accept in the kitchen'), value: pi['auto_accept_orders'] == true, onChanged: (v) => setting('auto_accept_orders', v)),
             SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Hide items the POS marks sold out'), value: pi['hide_sold_out'] == true, onChanged: (v) => setting('hide_sold_out', v)),
@@ -175,7 +179,7 @@ class PosScreen extends ConsumerWidget {
           if (p['last_sync'] case final Map<String, dynamic> s)
             Padding(padding: const EdgeInsets.only(top: 8), child: Text('Last sync: ${s['status']} · ${ago(asDate(s['started_at']))} · ${s['items_synced'] ?? 0} items, ${s['unmapped_items'] ?? 0} unmapped', style: tt.bodySmall)),
           const SizedBox(height: 16),
-          QsrSectionTitle('Rescue queue'),
+          SectionTitle('Rescue queue'),
           if (asJsonList(p['failed_orders']).isEmpty) Text('Nothing stuck.', style: tt.bodyMedium),
           for (final o in asJsonList(p['failed_orders']))
             ListTile(
@@ -186,9 +190,9 @@ class PosScreen extends ConsumerWidget {
               onTap: () => showOrderDetail(context, o['id'] as String),
             ),
           const SizedBox(height: 16),
-          QsrSectionTitle('Items missing a POS code (${asJsonList(p['unmapped']).length})'),
+          SectionTitle('Items missing a POS code (${asJsonList(p['unmapped']).length})'),
           Text('These fail POS handoff until your POS sends them with an item code. Re-send the menu from your POS (Menu setup → API).', style: tt.bodySmall),
-          for (final i in asJsonList(p['unmapped'])) ListTile(contentPadding: EdgeInsets.zero, dense: true, leading: FoodArt(i['art_key'] as String?, size: 32), title: Text(i['name'] as String), trailing: const QsrBadge('Unmapped', tone: QsrTone.chili)),
+          for (final i in asJsonList(p['unmapped'])) ListTile(contentPadding: EdgeInsets.zero, dense: true, leading: ItemThumb(name: i['name'] as String? ?? '', size: 32), title: Text(i['name'] as String), trailing: const QsrBadge('Unmapped', tone: QsrTone.chili)),
           const SizedBox(height: 8),
           ExpansionTile(
             tilePadding: EdgeInsets.zero,
@@ -214,7 +218,7 @@ class StoreSettingsScreen extends ConsumerWidget {
     final tt = Theme.of(context).textTheme;
     const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
     return Scaffold(
-      appBar: AppBar(title: const Text('Store settings')),
+      appBar: AppBar(title: const PcdTitle('Store settings')),
       body: asyncBody(ref.watch(adminProvider), (a) {
         final s = asJson(a['store']);
         final cap = asJson(a['capacity']);
@@ -229,7 +233,7 @@ class StoreSettingsScreen extends ConsumerWidget {
             if (s['is_training_mode'] == true) const QsrBadge('Training mode', tone: QsrTone.gold),
           ]),
           const SizedBox(height: 16),
-          QsrSectionTitle('Opening hours',
+          SectionTitle('Opening hours',
               action: ref.read(storeContextProvider)!.atLeast('STORE_MANAGER') ? 'Edit' : null,
               onAction: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => HoursEditor(hours: asJsonList(a['hours']))))),
           if (asJsonList(a['hours']).isEmpty) Text('No hours set: the store shows as closed.', style: tt.bodyMedium),
@@ -237,169 +241,15 @@ class StoreSettingsScreen extends ConsumerWidget {
             Text('${days[d]}  ${asJsonList(a['hours']).where((h) => asInt(h['day']) == d).map((h) => '${(h['opens'] as String).substring(0, 5)} – ${(h['closes'] as String).substring(0, 5)}').firstOrNull ?? 'closed'}',
                 style: tt.bodyMedium),
           const SizedBox(height: 16),
-          QsrSectionTitle('Capacity'),
+          SectionTitle('Capacity'),
           Text(cap.isEmpty ? 'No limit set' : '${cap['max_orders_per_slot']} orders / ${cap['max_complexity_points_per_slot']} kitchen points per 15-min slot', style: tt.bodyMedium),
           const SizedBox(height: 16),
-          QsrSectionTitle('Feature flags'),
+          SectionTitle('Feature flags'),
           for (final e in asJson(a['flags']).entries) Text('${e.key}: ${e.value == true ? 'on' : 'off'}', style: tt.bodyMedium),
           const SizedBox(height: 16),
           const TeamSection(),
         ]);
       }, retry: () => ref.invalidate(adminProvider)),
-    );
-  }
-}
-
-/// Brand theme studio: edit brand colors, preview, run the WCAG 2.2 AA audit in a background isolate, publish.
-class ThemeStudio extends ConsumerStatefulWidget {
-  const ThemeStudio({super.key});
-  @override
-  ConsumerState<ThemeStudio> createState() => _ThemeStudioState();
-}
-
-class _ThemeStudioState extends ConsumerState<ThemeStudio> {
-  static const _presets = {
-    'Pip magenta': ('#C8197A', '#3A1530', '#FFB81C'),
-    'Ocean': ('#0B6E99', '#0E2A3B', '#F2B705'),
-    'Forest': ('#2E7D32', '#1B2E1C', '#F9A825'),
-    'Ember': ('#C2410C', '#2B1408', '#FACC15'),
-    'Too light (fails)': ('#FF9ECF', '#F7D6E8', '#FFF3B0'),
-  };
-  String _magenta = '#C8197A', _plum = '#3A1530', _gold = '#FFB81C';
-  String _corners = 'SOFT';
-  bool _mascot = true;
-  ContrastReport? _report;
-  bool _busy = false;
-
-  QsrTokens _tokens(QsrTokens base) => base.withDtcg(_dtcg(), cornerStyle: _corners, showMascot: _mascot);
-
-  Map<String, dynamic> _dtcg() => {
-        'color': {
-          'magenta': {r'$type': 'color', r'$value': _magenta},
-          'plum': {r'$type': 'color', r'$value': _plum},
-          'gold': {r'$type': 'color', r'$value': _gold},
-        },
-      };
-
-  Future<void> _audit() async {
-    setState(() => _busy = true);
-    final light = await ContrastAuditor.auditInBackground(_tokens(QsrTokens.light));
-    final dark = await ContrastAuditor.auditInBackground(_tokens(QsrTokens.dark));
-    setState(() {
-      _report = ContrastReport([...light.checks, ...dark.checks]);
-      _busy = false;
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final ctx = ref.watch(storeContextProvider)!;
-    final tt = Theme.of(context).textTheme;
-    final preview = _tokens(QsrTokens.light);
-    final r = _report;
-    return Scaffold(
-      appBar: AppBar(title: const Text('Brand theme studio')),
-      body: ListView(padding: const EdgeInsets.all(16), children: [
-        Text('Presets', style: tt.titleSmall),
-        const SizedBox(height: 6),
-        Wrap(spacing: 8, runSpacing: 8, children: [
-          for (final e in _presets.entries)
-            QsrChoiceChip(
-              label: e.key,
-              selected: _magenta == e.value.$1 && _plum == e.value.$2,
-              onSelected: (_) => setState(() {
-                _magenta = e.value.$1;
-                _plum = e.value.$2;
-                _gold = e.value.$3;
-                _report = null;
-              }),
-            ),
-        ]),
-        const SizedBox(height: 12),
-        for (final (label, get, setter) in [
-          ('Primary (buttons)', () => _magenta, (String v) => _magenta = v),
-          ('Deep (bars, cards)', () => _plum, (String v) => _plum = v),
-          ('Highlight (badges)', () => _gold, (String v) => _gold = v),
-        ])
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: TextFormField(
-              key: ValueKey('$label${get()}'),
-              initialValue: get(),
-              decoration: InputDecoration(
-                labelText: '$label hex',
-                prefixIcon: Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Container(width: 20, height: 20, decoration: BoxDecoration(color: QsrTokens.parseHex(get()), shape: BoxShape.circle)),
-                ),
-              ),
-              onFieldSubmitted: (v) => setState(() {
-                if (QsrTokens.parseHex(v) != null) setter(v.startsWith('#') ? v : '#$v');
-                _report = null;
-              }),
-            ),
-          ),
-        SegmentedButton<String>(
-          segments: const [ButtonSegment(value: 'SHARP', label: Text('Sharp')), ButtonSegment(value: 'SOFT', label: Text('Soft')), ButtonSegment(value: 'ROUND', label: Text('Round'))],
-          selected: {_corners},
-          onSelectionChanged: (v) => setState(() => _corners = v.first),
-        ),
-        SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Show Pip the mascot'), value: _mascot, onChanged: (v) => setState(() => _mascot = v)),
-        const SizedBox(height: 8),
-        Text('Preview', style: tt.titleSmall),
-        const SizedBox(height: 6),
-        Theme(
-          data: QsrThemeBuilder.build(preview),
-          child: Builder(
-            builder: (c) => Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(color: preview.ground, borderRadius: BorderRadius.circular(preview.radiusLg), border: Border.all(color: preview.line)),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(color: preview.plum, borderRadius: BorderRadius.circular(preview.radiusLg)),
-                  child: Row(children: [
-                    Expanded(child: Text('Smash Combo  \$9.99', style: Theme.of(c).textTheme.titleMedium?.copyWith(color: preview.onPlum))),
-                    if (_mascot) const PipMascot(size: 44, animate: false),
-                  ]),
-                ),
-                const SizedBox(height: 8),
-                Row(children: [const QsrBadge('Your usual', tone: QsrTone.gold), const Spacer(), FilledButton(onPressed: () {}, child: const Text('Add to bag'))]),
-              ]),
-            ),
-          ),
-        ),
-        const SizedBox(height: 16),
-        OutlinedButton.icon(onPressed: _busy ? null : _audit, icon: const Icon(Icons.contrast), label: const Text('Check contrast (WCAG 2.2 AA)')),
-        if (r != null) ...[
-          const SizedBox(height: 8),
-          Semantics(
-            liveRegion: true,
-            child: Text(r.passes ? 'All ${r.checks.length} color pairs pass.' : '${r.failures.length} of ${r.checks.length} pairs fail. Publishing is blocked.',
-                style: tt.titleSmall?.copyWith(color: r.passes ? context.qsr.success : context.qsr.chili)),
-          ),
-          for (final f in r.failures) Text('${f.foreground} on ${f.background}: ${f.ratio.toStringAsFixed(2)}:1 (needs ${f.minimum}:1) · ${f.usage}', style: tt.bodySmall),
-        ],
-        const SizedBox(height: 12),
-        QsrPrimaryButton(
-          label: 'Publish to customer app',
-          busy: _busy,
-          onPressed: r == null || !r.passes
-              ? null
-              : () async {
-                  final res = await act(context, () => ref.read(opApiProvider).publishTheme(ctx.brandId, {
-                        'tokens': _dtcg(),
-                        'display_name': '${ctx.brandName} theme',
-                        'corner_style': _corners,
-                        'show_mascot': _mascot,
-                        'contrast_audit': r.toJson(),
-                      }));
-                  if (res != null && context.mounted) snack(context, 'Theme v${res['version']} published. Customer apps pick it up on next open.');
-                },
-        ),
-        const SizedBox(height: 6),
-        Text('Publishing requires the contrast check to pass. Customers get the new colors on their next app launch (cached by version tag).', style: tt.bodySmall),
-      ]),
     );
   }
 }

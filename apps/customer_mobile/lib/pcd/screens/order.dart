@@ -1,165 +1,460 @@
-// Order: carry out, delivery (incl. Prime Order across restaurants) and gift cards,
-// then checkout, live status and the gift-card confirmation. Mirrors CarryOut.dc.html.
+// Order: carry out, delivery and gift cards. The menu, prices and options are the restaurant's own
+// (read from Toast); the bag is priced by the backend (offers, points, rewards, tax, tip); payment
+// goes through Toast hosted checkout, and once Toast confirms it the order is punched into Toast
+// and the live status follows the kitchen.
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:api_contracts/api_contracts.dart' show BootData, Json, QsrApiException, asJson, asJsonList;
+import 'package:concierge_engine/concierge_engine.dart' show tokens;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
+import 'package:uuid/uuid.dart';
 
-import '../data.dart';
+import '../checkout.dart';
+import '../live.dart';
 import '../state.dart';
 import '../ui.dart';
 
+String money(num n) => '\$${n.toStringAsFixed(2)}';
+
+/// A menu item, as the app shows it.
+class _Item {
+  _Item(this.j)
+      : id = j['id'] as String,
+        name = j['name'] as String,
+        price = (j['price_cents'] as num?)?.toInt() ?? 0,
+        img = (j['image_url'] as String?) ?? '',
+        desc = (j['description'] as String?) ?? '',
+        cal = (j['calories'] as num?)?.toInt(),
+        groupId = j['group_id'] as String?,
+        mods = [for (final m in (j['modifier_group_ids'] as List? ?? const [])) '$m'],
+        soldOut = j['stock_status'] == 'OUT_OF_STOCK';
+  final Json j;
+  final String id, name, img, desc;
+  final int price;
+  final int? cal;
+  final String? groupId;
+  final List<String> mods;
+  final bool soldOut;
+}
+
+/// One line in the bag: an item with its chosen options.
+class _Line {
+  _Line({required this.item, required this.qty, required this.selections, required this.summary, required this.unit});
+  final _Item item;
+  int qty;
+  final List<Json> selections;
+  final String summary;
+  final int unit;
+  String get key => '${item.id}|${jsonEncode(selections)}';
+  Json toPayload() => {'catalog_item_id': item.id, 'quantity': qty, 'selections': selections};
+}
+
 class OrderScreen extends ConsumerStatefulWidget {
-  const OrderScreen({super.key, this.start});
+  const OrderScreen({super.key, this.start, this.storeId});
   final String? start; // 'track' opens the live status of the latest order
+  final String? storeId;
   @override
   ConsumerState<OrderScreen> createState() => _OrderState();
 }
 
 class _OrderState extends ConsumerState<OrderScreen> {
-  String mode = 'Carry Out', spot0 = 'Nara Sushi & Hibachi', screen = 'menu';
-  String? ai, aiQ;
-  Map<String, int> cart = {};
-  String speed = 'Standard', drop = 'Hand it to me', amt = '\$100', gfor = 'For Me';
-  String? tip, giftTo;
-  int lvl = 1;
-  final aiIn = TextEditingController(), giftName = TextEditingController();
-  Timer? _tick;
+  String mode = 'Carry Out', screen = 'menu', amt = '\$100', gfor = 'For Me';
+  String? storeId, ai, aiQ, giftTo, err, promo;
+  final lines = <_Line>[];
+  int? tipPct;
+  bool usePoints = false, busy = false;
+  String? rewardId;
+  String checkoutKey = const Uuid().v4();
+  final aiIn = TextEditingController(), giftName = TextEditingController(), notes = TextEditingController(), promoIn = TextEditingController();
+  final addr = TextEditingController(), city = TextEditingController(text: 'West Bloomfield'), zip = TextEditingController();
+  Json? delivery; // {line1, city, state, zip, lat, lng}
+  Json? placed; // the order being tracked
+  StreamSubscription<Json>? _watch;
+  Future<Json>? _quote;
+  String _quoteKey = '';
 
   @override
   void initState() {
     super.initState();
-    _tick = Timer.periodic(const Duration(seconds: 1), (_) {
-      final o = ref.read(pcdProvider).orders;
-      if (mounted && o.isNotEmpty && ((o.first['lvl'] as int?) ?? 1) < 3) setState(() {});
-    });
+    storeId = widget.storeId;
     if (widget.start == 'track') {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _trackActive());
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final a = ref.read(liveProvider).activeOrder;
+        if (a != null) _track(a);
+      });
     }
   }
 
   @override
   void dispose() {
-    _tick?.cancel();
-    aiIn.dispose();
-    giftName.dispose();
+    _watch?.cancel();
+    for (final c in [aiIn, giftName, notes, promoIn, addr, city, zip]) {
+      c.dispose();
+    }
     super.dispose();
   }
 
+  List<Venue> get orderable => venues().where((v) => v.storeId != null && !v.soon).toList();
+  Venue get venue => orderable.firstWhere((v) => v.storeId == storeId, orElse: () => orderable.first);
+  String get sid => storeId ?? venue.storeId!;
   bool get isDel => mode == 'Delivery';
-  String get spot => (spot0 == 'Prime Order' && !isDel) ? 'Nara Sushi & Hibachi' : spot0;
-  bool get isPrime => spot == 'Prime Order';
-  String get tipPick => tip ?? (isDel ? '20%' : 'None');
-  Iterable<Dish> get shown => dishes.where((d) => isPrime || !d.prime);
-  int q(String id) => cart[id] ?? 0;
-  void setQ(String id, int n) => setState(() => cart = {...cart, id: math.max(0, n)});
+  int get count => lines.fold(0, (n, l) => n + l.qty);
+  int get sub => lines.fold(0, (n, l) => n + l.unit * l.qty);
+  int qtyOf(String itemId) => lines.where((l) => l.item.id == itemId).fold(0, (n, l) => n + l.qty);
 
-  double get sub => shown.fold(0.0, (n, d) => n + d.price * q(d.id));
-  double get disc => sub * 0.1;
-  double get fee => isDel ? (speed == 'Priority' ? 8.98 : 5.99) : 0;
-  double get tax => (sub - disc) * 0.06;
-  double get tipAmt => sub * const {'None': 0.0, '15%': 0.15, '20%': 0.2, '25%': 0.25}[tipPick]!;
-  double get total => sub - disc + fee + tax + tipAmt;
-  int get count => shown.fold(0, (n, d) => n + q(d.id));
-  String get eta => isDel ? (speed == 'Priority' ? '7:30 PM' : '7:40 PM') : '7:25 PM';
+  void _pickStore(String id) {
+    if (id == storeId) return;
+    if (lines.isNotEmpty) {
+      toast(context, 'Your bag was for ${venue.name}. It\'s been cleared.');
+      lines.clear();
+    }
+    setState(() {
+      storeId = id;
+      _quote = null;
+    });
+  }
 
-  String lineName(Dish d) => isPrime
-      ? '${d.name} · ${d.from.replaceAll(' Sushi & Hibachi', '').replaceAll(' Steakhouse', '').replaceAll(' Italiana', '').replaceAll(' Tavern', '')}'
-      : d.name;
-  List<Dish> get lineDishes => shown.where((d) => q(d.id) > 0).toList();
+  // ---------------------------------------------------------------- bag
 
-  ({String text, Map<String, int> cart}) craving(String query) {
+  void _addLine(_Item it, List<Json> sel, String summary, int unit, {int qty = 1}) {
+    final l = _Line(item: it, qty: qty, selections: sel, summary: summary, unit: unit);
+    final same = lines.where((x) => x.key == l.key).firstOrNull;
+    setState(() {
+      if (same != null) {
+        same.qty += qty;
+      } else {
+        lines.add(l);
+      }
+      _quote = null;
+    });
+  }
+
+  void _setQty(_Line l, int q) => setState(() {
+        if (q <= 0) {
+          lines.remove(l);
+        } else {
+          l.qty = q;
+        }
+        _quote = null;
+      });
+
+  /// Adds an item, asking for its options first when it has any.
+  Future<void> _add(_Item it, BootData boot) async {
+    if (it.soldOut) {
+      toast(context, '${it.name} is sold out right now.');
+      return;
+    }
+    final groups = [
+      for (final g in boot.raw['modifier_groups'] as List? ?? const [])
+        if (it.mods.contains((g as Map)['id'])) asJson(g),
+    ]..sort((a, b) => it.mods.indexOf(a['id'] as String).compareTo(it.mods.indexOf(b['id'] as String)));
+    if (groups.isEmpty) {
+      _addLine(it, const [], '', it.price);
+      return;
+    }
+    final picked = <String, Set<String>>{
+      for (final g in groups) g['id'] as String: {for (final o in (g['options'] as List? ?? const [])) if ((o as Map)['is_default'] == true) o['id'] as String},
+    };
+    await pcdSheet<void>(
+      context,
+      (c) => StatefulBuilder(builder: (c, set) {
+        int unit = it.price;
+        final names = <String>[];
+        for (final g in groups) {
+          for (final o in (g['options'] as List? ?? const [])) {
+            final oj = asJson(o);
+            if (picked[g['id']]!.contains(oj['id'])) {
+              unit += (oj['price_cents'] as num?)?.toInt() ?? 0;
+              names.add(oj['name'] as String);
+            }
+          }
+        }
+        String? missing;
+        for (final g in groups) {
+          final n = picked[g['id']]!.length;
+          final mn = (g['min'] as num?)?.toInt() ?? 0;
+          if (n < mn) missing ??= RegExp(r'^(choose|pick|select)', caseSensitive: false).hasMatch('${g['name']}') ? '${g['name']}' : 'Choose ${mn == 1 ? 'a' : '$mn'} ${(g['name'] as String).toLowerCase()}';
+        }
+        return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (it.img.isNotEmpty) ...[Pic(it.img, h: 150, w: double.infinity, r: 16), const SizedBox(height: 14)],
+          DotTitle(it.name, size: 22, h: 1.25),
+          if (it.desc.isNotEmpty) ...[const SizedBox(height: 6), Tx(it.desc, size: 13, c: C.mute, h: 1.45)],
+          for (final g in groups) ...[
+            const SizedBox(height: 16),
+            Row(children: [
+              Expanded(child: Kicker('${g['name']}')),
+              Tx(((g['min'] as num?) ?? 0) > 0 ? 'Required' : 'Optional', size: 11, c: ((g['min'] as num?) ?? 0) > 0 ? C.red : C.dim),
+            ]),
+            const SizedBox(height: 6),
+            for (final o in (g['options'] as List? ?? const []))
+              Builder(builder: (_) {
+                final oj = asJson(o);
+                final on = picked[g['id']]!.contains(oj['id']);
+                final mx = (g['max'] as num?)?.toInt() ?? 1;
+                final price = (oj['price_cents'] as num?)?.toInt() ?? 0;
+                return Tap(
+                  onTap: () => set(() {
+                    final s = picked[g['id']]!;
+                    if (on) {
+                      s.remove(oj['id']);
+                    } else {
+                      if (mx == 1) s.clear();
+                      if (mx == 0 || s.length < mx || mx == 1) s.add(oj['id'] as String);
+                    }
+                  }),
+                  label: '${oj['name']}',
+                  child: Container(
+                    constraints: const BoxConstraints(minHeight: 46),
+                    decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: C.line))),
+                    child: Row(children: [
+                      Container(
+                        width: 20,
+                        height: 20,
+                        decoration: BoxDecoration(
+                          shape: mx == 1 ? BoxShape.circle : BoxShape.rectangle,
+                          borderRadius: mx == 1 ? null : BorderRadius.circular(5),
+                          color: on ? C.ink : Colors.transparent,
+                          border: Border.all(color: on ? C.ink : C.border, width: 2),
+                        ),
+                        child: on && mx != 1 ? Center(child: Tx('✓', size: 12, w: w7, c: C.bg, h: 1)) : null,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(child: Tx('${oj['name']}', size: 14)),
+                      if (price != 0) Tx('+${cents(price)}', size: 13, c: C.dim),
+                    ]),
+                  ),
+                );
+              }),
+          ],
+          const SizedBox(height: 18),
+          if (missing != null) Padding(padding: const EdgeInsets.only(bottom: 10), child: Tx(missing, size: 12, c: C.dim, align: TextAlign.center)),
+          Pill('Add · ${cents(unit)}', onTap: missing != null
+              ? null
+              : () {
+                  final sel = [
+                    for (final g in groups)
+                      for (final o in picked[g['id']]!) {'group_id': g['id'], 'option_id': o},
+                  ];
+                  _addLine(it, sel, names.join(', '), unit);
+                  Navigator.pop(c);
+                }),
+        ]);
+      }),
+    );
+  }
+
+  // ---------------------------------------------------------------- concierge picks
+
+  /// Picks dishes from this restaurant's real menu for what the guest asked for.
+  ({String text, List<_Item> items}) _craving(String query, List<_Item> menu) {
+    final avail = menu.where((i) => !i.soldOut).toList();
+    if (avail.isEmpty) return (text: 'The menu is still loading.', items: const []);
     final t = query.toLowerCase();
     final m = RegExp(r'for (\d+)').firstMatch(t);
-    if (m != null) {
-      final k = int.parse(m.group(1)!);
-      final h = (k / 2).ceil();
-      return (text: 'For $k, I\'d go with $h Chicken Katsu, $h White Tiger Rolls and $k Spring Hand Rolls. Everyone gets a little of everything.', cart: {'ck': h, 'wt': h, 'sh': k});
+    final q = tokens(query).toSet();
+    int score(_Item i) {
+      final hay = tokens('${i.name} ${i.desc}').toSet();
+      return q.intersection(hay).length * 3 + (hay.any((h) => q.any((w) => w.length > 3 && h.startsWith(w.substring(0, 4)))) ? 1 : 0);
     }
+
     if (RegExp(r'light|low.?carb|healthy|small|snack|fresh').hasMatch(t)) {
-      return (text: 'Light and full of flavor: the Spring Hand Roll and the White Tiger Roll. Fresh, bright and perfect tonight.', cart: {'sh': 1, 'wt': 1});
+      final light = [...avail.where((i) => i.cal != null)]..sort((a, b) => a.cal!.compareTo(b.cal!));
+      final pick = (light.isEmpty ? avail : light).take(2).toList();
+      return (text: 'Lighter picks from ${venue.name}: ${pick.map((e) => e.name).join(' and ')}.', items: pick);
     }
-    if (RegExp(r'sushi|roll|fish|seafood|raw').hasMatch(t)) {
-      return (text: 'Our sushi team\'s favorites: the White Tiger Roll and a Spring Hand Roll. Beautiful pick.', cart: {'wt': 1, 'sh': 1});
+    final ranked = [...avail]..sort((a, b) => score(b).compareTo(score(a)));
+    final hits = ranked.where((i) => score(i) > 0).take(3).toList();
+    final pick = hits.isNotEmpty ? hits : avail.take(2).toList();
+    if (m != null) {
+      final k = int.parse(m.group(1)!).clamp(1, 20);
+      return (
+        text: 'For $k, I\'d share ${pick.map((e) => e.name).join(', ')}. I\'ve sized it so everyone gets some.',
+        items: [for (var i = 0; i < k; i++) pick[i % pick.length]],
+      );
     }
-    if (RegExp(r'chicken|crispy|fried|crunch|katsu|comfort|hungry|filling|starving').hasMatch(t)) {
-      return (text: 'The Chicken Katsu is exactly that: golden, crispy and satisfying. I added a White Tiger Roll to share.', cart: {'ck': 1, 'wt': 1});
-    }
-    if (RegExp(r'spicy|heat|kick').hasMatch(t)) {
-      return (text: 'For a little heat, the White Tiger Roll is a crowd favorite, with the Chicken Katsu alongside. Great combo.', cart: {'wt': 1, 'ck': 1});
-    }
-    return (text: 'Great choice. I put together tonight\'s favorites from $spot: the Chicken Katsu and a White Tiger Roll.', cart: {'ck': 1, 'wt': 1});
+    return (
+      text: hits.isNotEmpty
+          ? 'From ${venue.name}: ${pick.map((e) => e.name).join(', ')}. Want me to add ${pick.length == 1 ? 'it' : 'them'}?'
+          : 'I couldn\'t match that exactly, so here are tonight\'s favorites from ${venue.name}: ${pick.map((e) => e.name).join(' and ')}.',
+      items: pick,
+    );
   }
 
-  void _placeOrder() {
-    final lines = lineDishes;
-    ref.read(pcdProvider.notifier).edit((d) {
-      d['orders'] = [
-        {
-          'placedAt': DateTime.now().millisecondsSinceEpoch,
-          'lvl': 1,
-          'eta': eta,
-          'spot': spot,
-          'isDel': isDel,
-          'cart': {for (final e in cart.entries) if (e.value > 0) e.key: e.value},
-          'total': money(sub - disc),
-          'summary': lines.map((l) => '${q(l.id)} × ${lineName(l)}').join(', '),
-          'img': lines.isEmpty ? '' : lines.first.img,
-          'line': '${isDel ? 'Arriving $eta' : 'Ready 7:25 PM'} · $count ${count == 1 ? 'item' : 'items'}',
-        },
-        ...((d['orders'] as List?) ?? []),
-      ];
-    });
+  // ---------------------------------------------------------------- quote & place
+
+  Json _payload() {
+    final l = ref.read(liveProvider);
+    return {
+      'store_id': sid,
+      'fulfillment_mode': isDel ? 'DELIVERY' : 'PICKUP',
+      'items': [for (final x in lines) x.toPayload()],
+      'tip_percent': tipPct ?? (brandStore.config.featureValue<num>('default_tip', 18)).toInt(),
+      if (promo != null && promo!.isNotEmpty) 'promo_code': promo,
+      if (rewardId != null) 'reward_id': rewardId,
+      if (usePoints && l.signedIn) 'redeem_points': l.points,
+      if (isDel && delivery != null) 'delivery': delivery,
+      if (!l.signedIn && l.guestToken != null) 'guest_token': l.guestToken,
+      if (notes.text.trim().isNotEmpty) 'special_instructions': notes.text.trim(),
+    };
+  }
+
+  Future<Json> _quoteNow() {
+    final p = _payload();
+    final k = jsonEncode(p);
+    if (k != _quoteKey || _quote == null) {
+      _quoteKey = k;
+      _quote = api.quote(p);
+    }
+    return _quote!;
+  }
+
+  Future<bool> _ensureGuest() async {
+    if (ref.read(liveProvider).canTransact) return true;
+    final name = TextEditingController(), phone = TextEditingController(), email = TextEditingController();
+    String? e;
+    final ok = await pcdSheet<bool>(
+      context,
+      (c) => StatefulBuilder(
+        builder: (c, set) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          const DotTitle('Who\'s it for', size: 22, h: 1.25),
+          const SizedBox(height: 6),
+          Tx('We text you when it\'s ready. Members can sign in on The Cut to earn points.', size: 13, c: C.dim, h: 1.45),
+          const SizedBox(height: 14),
+          Field(controller: name, hint: 'Name for the order', h: 48, autofill: const [AutofillHints.name]),
+          const SizedBox(height: 10),
+          Field(controller: phone, hint: 'Mobile number', h: 48, keyboard: TextInputType.phone, autofill: const [AutofillHints.telephoneNumberNational]),
+          const SizedBox(height: 10),
+          Field(controller: email, hint: 'Email for the receipt (optional)', h: 48, keyboard: TextInputType.emailAddress, autofill: const [AutofillHints.email]),
+          if (e != null) Padding(padding: const EdgeInsets.only(top: 10), child: Tx(e!, size: 13, c: C.red)),
+          const SizedBox(height: 14),
+          Pill('Continue', onTap: () async {
+            if (name.text.trim().length < 2 || phone.text.replaceAll(RegExp(r'\D'), '').length < 10) {
+              set(() => e = 'Enter a name and a 10-digit mobile number.');
+              return;
+            }
+            try {
+              await ref.read(liveProvider.notifier).continueAsGuest(name: name.text.trim(), phone: phone.text.trim(), email: email.text.trim().isEmpty ? null : email.text.trim());
+              if (c.mounted) Navigator.pop(c, true);
+            } catch (x) {
+              set(() => e = QsrApiException.from(x).friendly);
+            }
+          }),
+          const SizedBox(height: 10),
+          Pill('Sign in instead', outline: true, onTap: () {
+            Navigator.pop(c, false);
+            context.go('/cut');
+          }),
+        ]),
+      ),
+    );
+    return ok == true;
+  }
+
+  Future<void> _place(Json q) async {
+    if (!await _ensureGuest()) return;
     setState(() {
+      busy = true;
+      err = null;
+      _quote = null;
+    });
+    try {
+      final payload = {..._payload(), 'idempotency_key': checkoutKey, 'expected_total_cents': q['total_cents'], 'payment': {'method_label': 'Toast checkout'}};
+      final o = await api.placeOrder(payload);
+      Json? order = o;
+      if (o['checkout'] is Map && mounted) {
+        final cs = await runToastCheckout(context, asJson(o['checkout']), title: '${venue.name} · ${count == 1 ? '1 item' : '$count items'}');
+        if (cs?['status'] != 'PAID') {
+          setState(() {
+            err = switch (cs?['status']) {
+              'CANCELLED' || null => 'Payment cancelled. Your bag is still here.',
+              'PENDING' || 'OPEN' || 'CREATED' => 'The payment wasn\'t finished, so the order wasn\'t sent. Your bag is still here.',
+              _ => 'The payment didn\'t go through, so the order wasn\'t sent. Nothing was charged.',
+            };
+            checkoutKey = const Uuid().v4();
+          });
+          return;
+        }
+        order = await api.order(o['id'] as String, guestToken: ref.read(liveProvider).signedIn ? null : ref.read(liveProvider).guestToken);
+      }
+      lines.clear();
+      checkoutKey = const Uuid().v4();
+      unawaited(ref.read(liveProvider.notifier).refresh(quiet: true));
+      _track(order);
+    } catch (e) {
+      final x = QsrApiException.from(e);
+      setState(() => err = x.friendly);
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  void _track(Json o) {
+    _watch?.cancel();
+    setState(() {
+      placed = o;
       screen = 'placed';
-      lvl = 1;
+      mode = o['fulfillment_mode'] == 'DELIVERY' ? 'Delivery' : 'Carry Out';
     });
+    final l = ref.read(liveProvider);
+    _watch = api.watchOrder(o['id'] as String, guestToken: l.signedIn ? null : l.guestToken).listen((j) {
+      if (mounted) setState(() => placed = {...?placed, ...j});
+    }, onError: (_) {});
   }
 
-  void _trackActive() {
-    final o = ref.read(pcdProvider).orders;
-    if (o.isEmpty) return;
-    final a = o.first;
+  int get lvl => switch (placed?['status']) {
+        'PREPARING' => 1,
+        'READY' => 2,
+        'COMPLETED' => 3,
+        _ => 0,
+      };
+
+  /// Turns a typed address into a map pin (needed to check the delivery area).
+  Future<void> _locate() async {
+    final q = '${addr.text.trim()}, ${city.text.trim()}, MI ${zip.text.trim()}';
+    if (addr.text.trim().isEmpty) {
+      setState(() => err = 'Enter your street address.');
+      return;
+    }
     setState(() {
-      screen = 'placed';
-      lvl = (a['lvl'] as int?) ?? 1;
-      mode = a['isDel'] == true ? 'Delivery' : 'Carry Out';
-      spot0 = a['spot'] as String;
-      cart = Map<String, int>.from((a['cart'] as Map?) ?? {});
+      busy = true;
+      err = null;
     });
-  }
-
-  void _cancelActive() {
-    ref.read(pcdProvider.notifier).edit((d) => d['orders'] = ((d['orders'] as List?) ?? []).skip(1).toList());
-    setState(() {
-      screen = 'menu';
-      cart = {};
-    });
-  }
-
-  void _advance() {
-    final nl = math.min(3, lvl + 1);
-    ref.read(pcdProvider.notifier).edit((d) {
-      final os = (d['orders'] as List?) ?? [];
-      if (os.isNotEmpty) os[0] = {...(os[0] as Map), 'lvl': nl};
-    });
-    setState(() => lvl = nl);
+    try {
+      final base = brandStore.config.text('geocoder_url', 'https://nominatim.openstreetmap.org/search');
+      final r = await http.get(Uri.parse('$base?format=json&limit=1&countrycodes=us&q=${Uri.encodeComponent(q)}')).timeout(const Duration(seconds: 12));
+      final hits = jsonDecode(r.body) as List;
+      if (hits.isEmpty) throw const QsrApiException('We couldn\'t find that address. Check the street and ZIP.');
+      final h = asJson(hits.first);
+      setState(() {
+        delivery = {
+          'line1': addr.text.trim(),
+          'city': city.text.trim(),
+          'state': 'MI',
+          'zip': zip.text.trim(),
+          'lat': double.parse('${h['lat']}'),
+          'lng': double.parse('${h['lon']}'),
+          if (notes.text.trim().isNotEmpty) 'notes': notes.text.trim(),
+        };
+        _quote = null;
+      });
+    } catch (e) {
+      setState(() => err = e is QsrApiException ? e.friendly : 'We couldn\'t look up that address right now.');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final s = ref.watch(pcdProvider);
-    final act = s.orders.isEmpty ? null : s.orders.first;
-    final actLvl = act == null ? 3 : ((act['lvl'] as int?) ?? 1);
-    final placedAt = act?['placedAt'] as int?;
-    final leftMs = act == null ? 0 : 300000 - (DateTime.now().millisecondsSinceEpoch - (placedAt ?? DateTime.now().millisecondsSinceEpoch));
-    final canCancel = act != null && actLvl < 3 && leftMs > 0;
-    final windowClosed = act != null && actLvl < 3 && !canCancel;
-    final left = math.max(0, leftMs);
-    final cancelLabel = 'Cancel Order · ${left ~/ 60000}:${((left % 60000) ~/ 1000).toString().padLeft(2, '0')} left';
-
+    final l = ref.watch(liveProvider);
+    if (orderable.isEmpty) return const ColoredBox(color: C.bg);
+    final act = placed == null ? l.activeOrder : null;
     return PopScope(
       canPop: screen == 'menu',
       onPopInvokedWithResult: (did, _) {
@@ -170,17 +465,17 @@ class _OrderState extends ConsumerState<OrderScreen> {
         child: AnimatedSwitcher(
           duration: const Duration(milliseconds: 220),
           child: switch (screen) {
-            'checkout' => _checkout(context, s, key: const ValueKey('co')),
-            'placed' => _placed(context, canCancel, windowClosed, cancelLabel, key: const ValueKey('pl')),
+            'checkout' => _checkout(context, l, key: const ValueKey('co')),
+            'placed' => _placed(context, key: const ValueKey('pl')),
             'gift' => _giftDone(context, key: const ValueKey('gd')),
-            _ => _menu(context, s, act, actLvl, canCancel, windowClosed, cancelLabel, key: const ValueKey('mn')),
+            _ => _menu(context, s, l, act, key: const ValueKey('mn')),
           },
         ),
       ),
     );
   }
 
-  Widget _concierge(BuildContext context) => Tap(
+  Widget _conciergeBtn(BuildContext context) => Tap(
         onTap: () => context.push('/concierge'),
         label: 'Concierge',
         child: Container(
@@ -198,304 +493,62 @@ class _OrderState extends ConsumerState<OrderScreen> {
         ),
       );
 
-  Widget _menu(BuildContext context, PcdState s, Map<String, dynamic>? act, int actLvl, bool canCancel, bool windowClosed, String cancelLabel, {Key? key}) {
+  Widget _menu(BuildContext context, PcdState s, Live l, Json? act, {Key? key}) {
+    final cfg = brandStore.config;
+    final modes = [
+      if (cfg.feature('pickup')) 'Carry Out',
+      if (cfg.feature('delivery')) 'Delivery',
+      if (cfg.feature('gift_cards')) 'Gift Card',
+    ];
+    if (modes.isNotEmpty && !modes.contains(mode)) mode = modes.first;
     final nut = (s.profile['nutrition'] as String?) ?? 'Hide';
-    final names = [if (isDel) 'Prime Order', 'Nara Sushi & Hibachi', 'Prime29 Steakhouse', 'Sexy Steak', 'Aurora Italiana', 'Stoli’s Tavern'];
-    final custom = aiQ == null ? null : craving(aiQ!);
-    const replies = {
-      'usual': null,
-      'carb': 'Light and full of flavor: the Spring Hand Roll (32g carbs) and White Tiger Roll (64g). Want me to add them?',
-      'four': 'For 4, I\'d do two Chicken Katsu, two White Tiger Rolls and four Spring Hand Rolls. I\'ve put it together for you.',
-      'allergy': 'Tell me what to avoid and I\'ll flag it on the order for the kitchen.',
-    };
-    final name = s.guest ? 'Jordan' : 'Rachel';
-    final aiReply = custom?.text ??
-        (ai == 'usual'
-            ? 'Tonight\'s favorites from $spot: Chicken Katsu and a White Tiger Roll. Diamond 10% off applied. Ready when you are.'
-            : replies[ai] ?? 'Hi $name. Want the chef\'s picks, or should I build something for you?');
-    final aiReady = custom != null || ai == 'usual' || ai == 'four';
-
-    final past = s.orders.where((o) => (o['cart'] as Map?)?.values.any((v) => (v as int) > 0) == true).toList();
-    final tally = <String, int>{};
-    for (final o in past) {
-      (o['cart'] as Map).forEach((k, v) => tally[k as String] = (tally[k] ?? 0) + (v as int));
-    }
-    const rank = ['wt', 'ck', 'tt', 'lc', 'sh', 'mb', 'fm', 'ts'];
-    final top = shown.toList()..sort((a, b) => ((tally[b.id] ?? 0) - (tally[a.id] ?? 0)) != 0 ? (tally[b.id] ?? 0) - (tally[a.id] ?? 0) : rank.indexOf(a.id) - rank.indexOf(b.id));
-    final primeRestos = isPrime ? shown.where((d) => q(d.id) > 0).map((d) => d.from).toSet().length : 0;
-
-    List<(String, Color, Color)> tags(Dish d) {
-      final nutTags = <(String, Color, Color)>[];
-      if (nut != 'Hide' && d.c != null) {
-        if (nut == 'Insulin') {
-          nutTags.add(('Carbs ${d.c}', C.mute, C.border));
-        } else if (isPrime) {
-          nutTags.addAll([('${d.cal} cal', C.mute, C.border), ('Carbs ${d.c}', C.mute, C.border)]);
-        } else {
-          nutTags.addAll([('${d.cal} cal', C.mute, C.border), ('Protein ${d.p}', C.mute, C.border), ('Fat ${d.f}', C.mute, C.border), ('Carbs ${d.c}', C.mute, C.border)]);
-        }
-      }
-      return [if (isPrime) (d.from, C.ink, C.red), ...nutTags];
-    }
-
-    Widget addBtn(Dish d, double size) {
-      final n = q(d.id);
-      return Tap(
-        onTap: () => setQ(d.id, n + 1),
-        label: 'Add ${d.name}',
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 150),
-          width: size,
-          height: size,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(shape: BoxShape.circle, color: n > 0 ? C.ink : (size < 40 ? const Color(0xB8171717) : Colors.transparent), border: Border.all(color: n > 0 ? C.ink : C.border)),
-          child: Tx(n > 0 ? '$n' : '+', size: n > 0 ? 15 : 20, w: w6, c: n > 0 ? C.bg : C.ink),
-        ),
-      );
-    }
-
+    final boot = ref.watch(bootProvider(sid));
     return ListView(
       key: key,
       padding: EdgeInsets.fromLTRB(20, topPad(context), 20, 16),
       children: [
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           const Expanded(child: Header('Order', sub: 'Pick up, get it delivered, or send a gift card.')),
-          _concierge(context),
+          if (cfg.feature('concierge')) _conciergeBtn(context),
         ]),
         const SizedBox(height: 12),
-        if (act != null && actLvl < 3) ...[
+        if (act != null) ...[
           Panel(
             pad: const EdgeInsets.all(14),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               Tx('Your Order', size: 11, w: w7, ls: 2, c: C.red, upper: true),
-              Tx(act['spot'] as String, size: 15, w: w6),
-              Tx('${(act['isDel'] == true ? ['Order placed', 'Preparing', 'On the way', 'Delivered'] : ['Order placed', 'Preparing', 'Ready for pickup', 'Picked up'])[actLvl]} · ${act['isDel'] == true ? 'Arriving ' : 'Ready '}${act['eta'] ?? '7:40 PM'}', size: 12, c: C.dim),
+              Tx('${asJson(act['store'])['name'] ?? act['store_name'] ?? 'Your order'}', size: 15, w: w6),
+              Tx('Order #${act['order_number'] ?? ''} · ${_statusText('${act['status']}', act['fulfillment_mode'] == 'DELIVERY')}', size: 12, c: C.dim),
               const SizedBox(height: 10),
-              Pill('Track', h: 40, size: 12, w: w7, ls: 1, onTap: _trackActive),
-              if (canCancel) ...[const SizedBox(height: 8), Pill(cancelLabel, h: 40, size: 12, ls: 1, outline: true, onTap: _cancelActive)],
-              if (windowClosed) ...[const SizedBox(height: 8), Tx('Orders can be cancelled within 5 minutes of placing them.', size: 12, c: C.dim, align: TextAlign.center)],
+              Pill('Track', h: 40, size: 12, w: w7, ls: 1, onTap: () => _track(act)),
             ]),
           ),
           const SizedBox(height: 12),
         ],
-        _seg(['Carry Out', 'Delivery', 'Gift Card'], mode, (m) => setState(() => mode = m)),
-        const SizedBox(height: 12),
+        if (modes.length > 1) ...[_seg(modes, mode, (m) => setState(() => mode = m)), const SizedBox(height: 12)],
         if (mode != 'Gift Card') ...[
           Kicker(isDel ? 'Deliver From' : 'Pick Up From'),
           const SizedBox(height: 8),
           SizedBox(
             height: 38,
             child: ListView(scrollDirection: Axis.horizontal, clipBehavior: Clip.none, children: [
-              for (final n in names) Padding(padding: const EdgeInsets.only(right: 8), child: Chip2(n, on: n == spot, h: 38, size: 13, pad: 14, onTap: () => setState(() => spot0 = n))),
+              for (final v in orderable) Padding(padding: const EdgeInsets.only(right: 8), child: Chip2(v.name, on: v.storeId == sid, h: 38, size: 13, pad: 14, onTap: () => _pickStore(v.storeId!))),
             ]),
           ),
           const SizedBox(height: 12),
-          Panel(
-            r: 14,
-            pad: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-            child: Row(children: [
-              Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Tx(isDel ? 'Deliver to [Your address]' : 'Pickup at $spot', size: 12, c: C.dim),
-                  Tx(isDel ? 'ASAP · [00]–[00] min' : 'ASAP', size: 15, w: w6),
-                  if (isDel) Padding(padding: const EdgeInsets.only(top: 2), child: Tx('Delivered by DoorDash drivers', size: 12, c: C.mute)),
+          ...boot.when(
+            loading: () => [const Padding(padding: EdgeInsets.all(40), child: Center(child: CircularProgressIndicator(strokeWidth: 2, color: C.ink)))],
+            error: (e, _) => [
+              Panel(
+                pad: const EdgeInsets.all(16),
+                child: Column(children: [
+                  Tx('The menu didn\'t load. ${QsrApiException.from(e).friendly}', size: 13, c: C.mute, align: TextAlign.center),
+                  const SizedBox(height: 10),
+                  Pill('Try again', h: 40, size: 12, outline: true, onTap: () => ref.invalidate(bootProvider(sid))),
                 ]),
               ),
-              Tap(onTap: () => toast(context, 'Scheduling opens in the next release.'), child: Tx('Schedule', size: 13, w: w6, deco: TextDecoration.underline)),
-            ]),
-          ),
-          const SizedBox(height: 12),
-          if (isPrime) ...[
-            Stack(children: [
-              Positioned.fill(child: ClipRRect(borderRadius: BorderRadius.circular(16), child: const ColoredBox(color: C.black, child: Stripes(alpha: 0.04)))),
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(borderRadius: BorderRadius.circular(16), border: Border.all(color: C.border)),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Tx('Prime Order', size: 11, w: w7, ls: 2, c: C.red, upper: true),
-                  const SizedBox(height: 6),
-                  Tx('Build your perfect PCD dinner.', size: 17, w: w7),
-                  const SizedBox(height: 6),
-                  Tx('A roll from Nara, a starter from Aurora, dessert from Prime29. Mix any restaurants and it all arrives together in one delivery.', size: 13, c: C.mute, h: 1.5),
-                  const SizedBox(height: 8),
-                  Tx(primeRestos > 0 ? 'Your order: $primeRestos ${primeRestos == 1 ? 'restaurant' : 'restaurants'} · one delivery' : 'Add dishes from any restaurant to start.', size: 12, w: w6, c: C.soft),
-                ]),
-              ),
-            ]),
-            const SizedBox(height: 12),
-          ],
-          Panel(
-            pad: const EdgeInsets.all(14),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              Row(children: [
-                Container(
-                  width: 34,
-                  height: 34,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(shape: BoxShape.circle, color: C.black, border: Border.all(color: C.border)),
-                  child: Pic(A.logo, w: 22, fit: BoxFit.contain),
-                ),
-                const SizedBox(width: 10),
-                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  const DotTitle('Concierge', size: 14, h: 1.4),
-                  Tx('I can build your order for you.', size: 12, c: C.dim),
-                ]),
-              ]),
-              const SizedBox(height: 10),
-              Wrap(spacing: 6, runSpacing: 6, children: [
-                for (final (k, label) in const [('usual', 'Chef\'s picks'), ('carb', 'Low-carb picks'), ('four', 'Dinner for 4'), ('allergy', 'Note an allergy')])
-                  Chip2(label, on: ai == k, h: 34, size: 12, pad: 12, w: w4, onTap: () => setState(() {
-                        ai = k;
-                        aiQ = null;
-                      })),
-              ]),
-              const SizedBox(height: 10),
-              if (aiQ != null) ...[
-                Align(alignment: Alignment.centerRight, child: _bubble(aiQ!, mine: true)),
-                const SizedBox(height: 10),
-              ],
-              Align(alignment: Alignment.centerLeft, child: _bubble(aiReply)),
-              if (aiReady) ...[
-                const SizedBox(height: 10),
-                Pill('Add to Order & Review', h: 42, size: 12, w: w7, ls: 1, onTap: () => setState(() {
-                      cart = custom?.cart ?? (ai == 'four' ? {'ck': 2, 'wt': 2, 'sh': 4} : {'ck': 1, 'wt': 1});
-                      screen = 'checkout';
-                    })),
-              ],
-              const SizedBox(height: 10),
-              _askField(),
-            ]),
-          ),
-          if (past.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            const Kicker('Order Again'),
-            const SizedBox(height: 10),
-            SizedBox(
-              height: 170,
-              child: ListView(scrollDirection: Axis.horizontal, clipBehavior: Clip.none, children: [
-                for (final o in past.take(5))
-                  Padding(
-                    padding: const EdgeInsets.only(right: 10),
-                    child: SizedBox(
-                      width: 250,
-                      child: Panel(
-                        pad: const EdgeInsets.all(12),
-                        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                          Row(children: [
-                            if ((o['img'] as String?)?.isNotEmpty == true) Pic(o['img'] as String, w: 48, h: 48, r: 10) else const SizedBox(width: 48, height: 48),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                                Tx(o['spot'] as String, size: 14, w: w6, max: 1),
-                                Tx('${_when(o['placedAt'] as int?)} · ${o['total'] ?? ''}', size: 12, c: C.dim),
-                              ]),
-                            ),
-                          ]),
-                          const SizedBox(height: 10),
-                          Expanded(child: Tx((o['summary'] ?? o['line'] ?? '') as String, size: 12, c: C.mute, h: 1.45, max: 2)),
-                          Pill('Reorder', h: 40, size: 12, w: w7, ls: 1, onTap: () => setState(() {
-                                spot0 = o['spot'] as String;
-                                cart = Map<String, int>.from(o['cart'] as Map);
-                                screen = 'checkout';
-                              })),
-                        ]),
-                      ),
-                    ),
-                  ),
-              ]),
-            ),
-          ],
-          const SizedBox(height: 12),
-          const Kicker('Popular Items'),
-          const SizedBox(height: 10),
-          SizedBox(
-            height: 186,
-            child: ListView(scrollDirection: Axis.horizontal, clipBehavior: Clip.none, children: [
-              for (final (i, d) in top.take(4).indexed)
-                Padding(
-                  padding: const EdgeInsets.only(right: 10),
-                  child: Container(
-                    width: 150,
-                    clipBehavior: Clip.antiAlias,
-                    decoration: BoxDecoration(color: C.card, borderRadius: BorderRadius.circular(16), border: Border.all(color: C.border)),
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Stack(children: [
-                        Pic(d.img, w: 150, h: 120),
-                        Positioned(
-                          left: 8,
-                          top: 8,
-                          child: Container(
-                            height: 22,
-                            padding: const EdgeInsets.symmetric(horizontal: 8),
-                            alignment: Alignment.center,
-                            decoration: BoxDecoration(color: C.ink, borderRadius: BorderRadius.circular(999)),
-                            child: Tx('#${i + 1}', size: 10, w: w7, ls: 1, c: C.bg),
-                          ),
-                        ),
-                        Positioned(right: 8, bottom: 8, child: addBtn(d, 36)),
-                      ]),
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
-                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                          Tx(d.name, size: 13, w: w6, h: 1.3, max: 1),
-                          Tx('\$${d.price}', size: 12, c: C.dim),
-                        ]),
-                      ),
-                    ]),
-                  ),
-                ),
-            ]),
-          ),
-          const SizedBox(height: 12),
-          Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-            Expanded(child: Kicker(isPrime ? 'Mix & Match Across PCD' : 'Nara Menu')),
-            if (nut != 'Hide') Tx(nut == 'Insulin' ? 'Carbs per serving, estimated' : 'Nutrition per serving, estimated', size: 11, c: const Color(0xFF8A8A87)),
-          ]),
-          for (final d in shown)
-            Container(
-              padding: const EdgeInsets.symmetric(vertical: 11),
-              decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: C.line))),
-              child: Row(children: [
-                Pic(d.img, w: 76, h: 76, r: 12),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Row(children: [
-                      Expanded(child: Tx(d.name, size: 15, w: w6)),
-                      Tx('\$${d.price}', size: 15, w: w6),
-                    ]),
-                    const SizedBox(height: 5),
-                    Wrap(spacing: 4, runSpacing: 4, children: [
-                      for (final (t, c, b) in tags(d))
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
-                          decoration: BoxDecoration(borderRadius: BorderRadius.circular(999), border: Border.all(color: b)),
-                          child: Tx(t, size: 11, c: c),
-                        ),
-                    ]),
-                  ]),
-                ),
-                const SizedBox(width: 12),
-                Column(children: [
-                  addBtn(d, 44),
-                  if (q(d.id) > 0) ...[
-                    const SizedBox(height: 4),
-                    Tap(onTap: () => setQ(d.id, 0), child: Tx('Remove', size: 11, c: C.dim, deco: TextDecoration.underline)),
-                  ],
-                ]),
-              ]),
-            ),
-          const SizedBox(height: 16),
-          Tap(
-            onTap: count == 0 ? null : () => setState(() => screen = 'checkout'),
-            label: 'View order',
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 180),
-              height: 52,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(color: count > 0 ? C.ink : const Color(0xFF2A2A2A), borderRadius: BorderRadius.circular(999)),
-              child: Tx(count > 0 ? 'View Order · $count ${count == 1 ? 'item' : 'items'} · ${money(sub - disc)}' : 'Add items to start', size: 13, w: w7, ls: 2, upper: true, c: count > 0 ? C.bg : const Color(0xFF8A8A87)),
-            ),
+            ],
+            data: (b) => _menuBody(context, b, l, nut),
           ),
         ] else
           ..._gift(context),
@@ -503,14 +556,204 @@ class _OrderState extends ConsumerState<OrderScreen> {
     );
   }
 
-  String _when(int? t) {
-    if (t == null) return 'Recently';
-    final d = DateTime.fromMillisecondsSinceEpoch(t);
-    final n = DateTime.now();
-    if (d.year == n.year && d.month == n.month && d.day == n.day) return 'Today';
-    const m = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    return '${m[d.month - 1]} ${d.day}';
+  List<Widget> _menuBody(BuildContext context, BootData b, Live l, String nut) {
+    final items = [for (final i in asJsonList(b.raw['items'])) _Item(i)];
+    final groups = asJsonList(b.raw['groups']);
+    final store = b.stores.where((x) => x.id == sid).firstOrNull;
+    final open = store?.state.accepting ?? true;
+    final eta = store?.state.etaMinutes;
+    final custom = aiQ == null ? null : _craving(aiQ!, items);
+    final usual = _craving('favorite signature', items);
+    final reply = custom?.text ??
+        switch (ai) {
+          'usual' => 'Tonight\'s picks from ${venue.name}: ${usual.items.map((e) => e.name).join(' and ')}.',
+          'carb' => _craving('light', items).text,
+          'four' => _craving('dinner for 4', items).text,
+          'allergy' => 'Tell me what to avoid and I\'ll flag it for the kitchen. You can also add it in Notes at checkout.',
+          _ => 'Hi ${l.first.isEmpty ? 'there' : l.first}. Want the chef\'s picks, or should I build something for you?',
+        };
+    final pickItems = custom?.items ?? switch (ai) { 'usual' => usual.items, 'carb' => _craving('light', items).items, 'four' => _craving('dinner for 4', items).items, _ => const <_Item>[] };
+    final offers = [
+      for (final o in asJsonList(b.raw['offers']))
+        if (o['source'] != 'TOAST') o,
+    ];
+    return [
+      Panel(
+        r: 14,
+        pad: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        child: Row(children: [
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Tx(isDel ? 'Delivery from ${venue.name}' : 'Pickup at ${venue.name}', size: 12, c: C.dim),
+              Tx(open ? (eta != null ? 'ASAP · about $eta min' : 'ASAP') : 'Not taking orders right now', size: 15, w: w6, c: open ? C.ink : C.red),
+              if (store != null) Padding(padding: const EdgeInsets.only(top: 2), child: Tx(store.address, size: 12, c: C.mute)),
+            ]),
+          ),
+        ]),
+      ),
+      if (offers.isNotEmpty && brandStore.config.feature('offers')) ...[
+        const SizedBox(height: 12),
+        SizedBox(
+          height: 92,
+          child: ListView(scrollDirection: Axis.horizontal, clipBehavior: Clip.none, children: [
+            for (final o in offers)
+              Padding(
+                padding: const EdgeInsets.only(right: 10),
+                child: Tap(
+                  onTap: o['code'] == null
+                      ? null
+                      : () {
+                          promo = '${o['code']}';
+                          promoIn.text = promo!;
+                          toast(context, '${o['code']} will be applied at checkout.');
+                        },
+                  label: '${o['title']}',
+                  child: Container(
+                    width: 250,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(color: C.card, borderRadius: BorderRadius.circular(14), border: Border.all(color: C.border)),
+                    child: Row(children: [
+                      if ((o['image_url'] as String?)?.startsWith('https://') == true) ...[Pic(o['image_url'] as String, w: 60, h: 60, r: 10), const SizedBox(width: 10)],
+                      Expanded(
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.center, children: [
+                          if (o['badge'] != null) Tx('${o['badge']}', size: 10, w: w7, ls: 1.5, upper: true, c: C.red),
+                          Tx('${o['title']}', size: 14, w: w6, max: 1),
+                          Tx('${o['subtitle'] ?? ''}', size: 12, c: C.dim, max: 2),
+                        ]),
+                      ),
+                    ]),
+                  ),
+                ),
+              ),
+          ]),
+        ),
+      ],
+      const SizedBox(height: 12),
+      if (brandStore.config.feature('concierge'))
+        Panel(
+          pad: const EdgeInsets.all(14),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Row(children: [
+              Container(
+                width: 34,
+                height: 34,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(shape: BoxShape.circle, color: C.black, border: Border.all(color: C.border)),
+                child: Pic(A.logo, w: 22, fit: BoxFit.contain),
+              ),
+              const SizedBox(width: 10),
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                const DotTitle('Concierge', size: 14, h: 1.4),
+                Tx('I can build your order for you.', size: 12, c: C.dim),
+              ]),
+            ]),
+            const SizedBox(height: 10),
+            Wrap(spacing: 6, runSpacing: 6, children: [
+              for (final (k, label) in const [('usual', 'Chef\'s picks'), ('carb', 'Lighter picks'), ('four', 'Dinner for 4'), ('allergy', 'Note an allergy')])
+                Chip2(label, on: ai == k, h: 34, size: 12, pad: 12, w: w4, onTap: () => setState(() {
+                      ai = k;
+                      aiQ = null;
+                    })),
+            ]),
+            const SizedBox(height: 10),
+            if (aiQ != null) ...[
+              Align(alignment: Alignment.centerRight, child: _bubble(aiQ!, mine: true)),
+              const SizedBox(height: 10),
+            ],
+            Align(alignment: Alignment.centerLeft, child: _bubble(reply)),
+            if (pickItems.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Pill('Add to Order & Review', h: 42, size: 12, w: w7, ls: 1, onTap: () async {
+                for (final it in pickItems) {
+                  if (it.mods.isEmpty) {
+                    _addLine(it, const [], '', it.price);
+                  } else {
+                    await _add(it, b);
+                  }
+                }
+                if (lines.isNotEmpty) setState(() => screen = 'checkout');
+              }),
+            ],
+            const SizedBox(height: 10),
+            _askField(),
+          ]),
+        ),
+      const SizedBox(height: 12),
+      Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+        Expanded(child: Kicker('${venue.name} Menu')),
+        if (nut != 'Hide') Tx('Calories per serving', size: 11, c: const Color(0xFF8A8A87)),
+      ]),
+      for (final g in groups) ...[
+        if (items.any((i) => i.groupId == g['id'])) ...[
+          const SizedBox(height: 14),
+          Tx('${g['name']}', size: 17, w: w7),
+        ],
+        for (final d in items.where((i) => i.groupId == g['id']))
+          Container(
+            padding: const EdgeInsets.symmetric(vertical: 11),
+            decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: C.line))),
+            child: Tap(
+              onTap: () => _add(d, b),
+              label: 'Add ${d.name}',
+              child: Row(children: [
+                if (d.img.isNotEmpty) Pic(d.img, w: 76, h: 76, r: 12) else const SizedBox(width: 0),
+                if (d.img.isNotEmpty) const SizedBox(width: 12),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Row(children: [
+                      Expanded(child: Tx(d.name, size: 15, w: w6)),
+                      Tx(cents(d.price), size: 15, w: w6),
+                    ]),
+                    if (d.desc.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 3), child: Tx(d.desc, size: 12, c: C.dim, h: 1.4, max: 2)),
+                    if (d.soldOut || (nut != 'Hide' && d.cal != null))
+                      Padding(
+                        padding: const EdgeInsets.only(top: 5),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
+                          decoration: BoxDecoration(borderRadius: BorderRadius.circular(999), border: Border.all(color: d.soldOut ? C.red : C.border)),
+                          child: Tx(d.soldOut ? 'Sold out' : '${d.cal} cal', size: 11, c: d.soldOut ? C.red : C.mute),
+                        ),
+                      ),
+                  ]),
+                ),
+                const SizedBox(width: 12),
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 150),
+                  width: 44,
+                  height: 44,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(shape: BoxShape.circle, color: qtyOf(d.id) > 0 ? C.ink : Colors.transparent, border: Border.all(color: qtyOf(d.id) > 0 ? C.ink : C.border)),
+                  child: Tx(qtyOf(d.id) > 0 ? '${qtyOf(d.id)}' : '+', size: qtyOf(d.id) > 0 ? 15 : 20, w: w6, c: qtyOf(d.id) > 0 ? C.bg : C.ink),
+                ),
+              ]),
+            ),
+          ),
+      ],
+      const SizedBox(height: 16),
+      Tap(
+        onTap: count == 0 ? null : () => setState(() => screen = 'checkout'),
+        label: 'View order',
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          height: 52,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(color: count > 0 ? C.ink : C.raised, borderRadius: BorderRadius.circular(999)),
+          child: Tx(count > 0 ? 'View Order · $count ${count == 1 ? 'item' : 'items'} · ${cents(sub)}' : 'Add items to start', size: 13, w: w7, ls: 2, upper: true, c: count > 0 ? C.bg : C.faint),
+        ),
+      ),
+    ];
   }
+
+  static String _statusText(String s, bool del) => switch (s) {
+        'PENDING_PAYMENT' => 'Waiting for payment',
+        'RECEIVED' || 'FAILED_POS_HANDOFF' => 'Order placed',
+        'PREPARING' => 'Preparing',
+        'READY' => del ? 'On the way' : 'Ready for pickup',
+        'COMPLETED' => del ? 'Delivered' : 'Picked up',
+        'CANCELLED' => 'Cancelled',
+        'REFUNDED' => 'Refunded',
+        _ => s,
+      };
 
   Widget _seg(List<String> items, String value, ValueChanged<String> pick) => Container(
         padding: const EdgeInsets.all(4),
@@ -584,7 +827,6 @@ class _OrderState extends ConsumerState<OrderScreen> {
 
   List<Widget> _gift(BuildContext context) {
     final mine = gfor == 'For Me';
-    final n = int.parse(amt.replaceAll(RegExp(r'[^0-9]'), ''));
     return [
       Pic(A.giftCard, h: 190, w: double.infinity, r: 16),
       const SizedBox(height: 12),
@@ -625,10 +867,9 @@ class _OrderState extends ConsumerState<OrderScreen> {
         pad: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
         child: Column(children: [
           KV('Gift card value', '$amt.00', kColor: C.dim),
-          KV('Diamond member 10%', '−\$${(n * 0.1).toStringAsFixed(2)}', kColor: C.dim),
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 9),
-            child: Row(children: [Expanded(child: Tx('You pay', size: 15, w: w6)), Tx('\$${(n * 0.9).toStringAsFixed(2)}', size: 15, w: w7)]),
+            child: Row(children: [Expanded(child: Tx('You pay', size: 15, w: w6)), Tx('$amt.00', size: 15, w: w7)]),
           ),
         ]),
       ),
@@ -678,157 +919,229 @@ class _OrderState extends ConsumerState<OrderScreen> {
     ]);
   }
 
+
   Widget _orderLines() => Column(children: [
-        for (final d in lineDishes)
+        for (final x in lines)
           Container(
             padding: const EdgeInsets.symmetric(vertical: 10),
             decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: C.line))),
             child: Row(children: [
-              Pic(d.img, w: 52, h: 52, r: 10),
-              const SizedBox(width: 12),
-              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Tx(lineName(d), size: 15, w: w6), Tx('Qty ${q(d.id)}', size: 12, c: C.dim)])),
-              Tx(money(d.price * q(d.id)), size: 15, w: w6),
+              if (x.item.img.isNotEmpty) ...[Pic(x.item.img, w: 52, h: 52, r: 10), const SizedBox(width: 12)],
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Tx(x.item.name, size: 15, w: w6),
+                  if (x.summary.isNotEmpty) Tx(x.summary, size: 12, c: C.dim, max: 2),
+                  const SizedBox(height: 4),
+                  Row(children: [
+                    Tap(onTap: () => _setQty(x, x.qty - 1), label: 'One less', child: Container(width: 28, height: 28, alignment: Alignment.center, decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: C.border)), child: Tx('−', size: 15))),
+                    Padding(padding: const EdgeInsets.symmetric(horizontal: 10), child: Tx('${x.qty}', size: 14, w: w6)),
+                    Tap(onTap: () => _setQty(x, x.qty + 1), label: 'One more', child: Container(width: 28, height: 28, alignment: Alignment.center, decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: C.border)), child: Tx('+', size: 15))),
+                  ]),
+                ]),
+              ),
+              Tx(cents(x.unit * x.qty), size: 15, w: w6),
             ]),
           ),
       ]);
 
-  List<Widget> _totals() => [
-        KV('Subtotal', money(sub), kColor: C.dim),
-        KV('Diamond member 10%', '−${money(disc)}', kColor: C.dim),
-        if (isDel) KV('DoorDash delivery fee', money(fee), kColor: C.dim),
-        KV('Tax', money(tax), kColor: C.dim),
-        KV('Tip', money(tipAmt), kColor: C.dim),
-        Padding(padding: const EdgeInsets.only(top: 12), child: Row(children: [Expanded(child: Tx('Total', size: 17, w: w7)), Tx(money(total), size: 17, w: w7)])),
-      ];
+  List<Widget> _totals(Json q) {
+    final dc = (q['discount_cents'] as num?) ?? 0;
+    final pc = (q['points_discount_cents'] as num?) ?? 0;
+    return [
+      KV('Subtotal', cents((q['subtotal_cents'] as num?) ?? sub), kColor: C.dim),
+      if (dc > 0) KV('${q['discount_label'] ?? 'Discount'}', '−${cents(dc - pc)}', kColor: C.dim),
+      if (pc > 0) KV('${pts((q['points_redeemed'] as num?) ?? 0)} points', '−${cents(pc)}', kColor: C.dim),
+      if (isDel) KV('Delivery', ((q['delivery_fee_cents'] as num?) ?? 0) == 0 ? 'Free' : cents((q['delivery_fee_cents'] as num?) ?? 0), kColor: C.dim),
+      KV('Tax', cents((q['tax_cents'] as num?) ?? 0), kColor: C.dim),
+      KV('Tip', cents((q['tip_cents'] as num?) ?? 0), kColor: C.dim),
+      Padding(padding: const EdgeInsets.only(top: 12), child: Row(children: [Expanded(child: Tx('Total', size: 17, w: w7)), Tx(cents((q['total_cents'] as num?) ?? 0), size: 17, w: w7)])),
+    ];
+  }
 
-  Widget _checkout(BuildContext context, PcdState s, {Key? key}) {
-    final primeRestos = isPrime ? shown.where((d) => q(d.id) > 0).map((d) => d.from).toSet().length : 0;
-    Widget optRow(List<String> items, String value, ValueChanged<String> pick) => Row(children: [
-          for (final (i, it) in items.indexed) ...[
-            if (i > 0) const SizedBox(width: 8),
-            Expanded(child: Chip2(it, on: it == value, h: 42, size: 13, pad: 4, w: w6, onTap: () => pick(it))),
-          ],
-        ]);
+  Widget _checkout(BuildContext context, Live l, {Key? key}) {
+    final cfg = brandStore.config;
+    final tips = [for (final t in cfg.featureValue<List>('tip_presets', const [15, 18, 20, 25])) (t as num).toInt()];
+    final tipNow = tipPct ?? cfg.featureValue<num>('default_tip', 18).toInt();
+    final freeItems = [
+      for (final r in l.rewards)
+        if (r['reward_type'] == 'FREE_ITEM' && ((r['points_cost'] as num?) ?? 0) <= l.points) r,
+    ];
+    if (lines.isEmpty) {
+      return ListView(key: key, padding: EdgeInsets.fromLTRB(20, topPad(context), 20, 24), children: [
+        Header('Checkout', back: true, onBack: () => setState(() => screen = 'menu')),
+        const SizedBox(height: 40),
+        Tx('Your bag is empty.', size: 15, c: C.mute, align: TextAlign.center),
+        const SizedBox(height: 18),
+        Pill('Back to the menu', onTap: () => setState(() => screen = 'menu')),
+      ]);
+    }
     return ListView(key: key, padding: EdgeInsets.fromLTRB(20, topPad(context), 20, 24), children: [
-      Header('Checkout', back: true, onBack: () => setState(() => screen = 'menu'),
-          sub: isPrime ? 'Prime Order · $primeRestos ${primeRestos == 1 ? 'restaurant' : 'restaurants'}, one delivery' : '${isDel ? 'Delivery from ' : 'Carry out from '}$spot'),
+      Header('Checkout', back: true, onBack: () => setState(() => screen = 'menu'), sub: '${isDel ? 'Delivery from ' : 'Carry out from '}${venue.name}'),
       const SizedBox(height: 18),
-      Panel(
-        r: 14,
-        pad: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Tx(isDel ? 'Deliver to' : 'Pick up at', size: 12, c: C.dim),
-          const SizedBox(height: 4),
-          Tx(isDel ? '[Your address]' : spot, size: 15, w: w6),
-          const SizedBox(height: 4),
-          Tx(isDel ? '${speed == 'Priority' ? 'Priority · 20–30 min' : speed == 'Schedule' ? 'Scheduled · [Time]' : 'Standard · 30–40 min'} · Delivered by DoorDash drivers' : 'ASAP · ready in about 20 min', size: 12, c: C.mute),
-        ]),
-      ),
+      if (isDel) ...[
+        const Kicker('Deliver To'),
+        const SizedBox(height: 8),
+        if (delivery != null)
+          Panel(
+            r: 14,
+            pad: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            child: Row(children: [
+              Expanded(child: Tx('${delivery!['line1']}, ${delivery!['city']} ${delivery!['zip']}', size: 14, w: w6)),
+              Tap(onTap: () => setState(() => delivery = null), child: Tx('Change', size: 13, w: w6, deco: TextDecoration.underline)),
+            ]),
+          )
+        else ...[
+          Field(controller: addr, hint: 'Street address', h: 46, autofill: const [AutofillHints.streetAddressLine1]),
+          const SizedBox(height: 8),
+          Row(children: [
+            Expanded(flex: 3, child: Field(controller: city, hint: 'City', h: 46, autofill: const [AutofillHints.addressCity])),
+            const SizedBox(width: 8),
+            Expanded(flex: 2, child: Field(controller: zip, hint: 'ZIP', h: 46, keyboard: TextInputType.number, autofill: const [AutofillHints.postalCode])),
+          ]),
+          const SizedBox(height: 8),
+          Pill(busy ? 'Checking…' : 'Use this address', h: 42, size: 12, outline: true, onTap: busy ? null : _locate),
+        ],
+      ] else
+        Panel(
+          r: 14,
+          pad: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Tx('Pick up at', size: 12, c: C.dim),
+            const SizedBox(height: 4),
+            Tx(venue.name, size: 15, w: w6),
+          ]),
+        ),
       const SizedBox(height: 18),
       const Kicker('Your Order'),
       _orderLines(),
-      if (isDel) ...[
+      if (cfg.feature('tips')) ...[
         const SizedBox(height: 18),
-        const Kicker('Delivery Options'),
+        const Kicker('Tip'),
         const SizedBox(height: 8),
-        for (final (label, sub2) in const [('Standard', '30–40 min · \$5.99'), ('Priority', '20–30 min · straight to you · +\$2.99'), ('Schedule', 'Pick a time that works')])
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: Tap(
-              onTap: () => setState(() => speed = label),
-              label: label,
-              child: Container(
-                constraints: const BoxConstraints(minHeight: 56),
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-                decoration: BoxDecoration(color: C.card, borderRadius: BorderRadius.circular(14), border: Border.all(color: speed == label ? C.ink : C.border)),
-                child: Row(children: [
-                  Expanded(child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [Tx(label, size: 14, w: w6), Tx(sub2, size: 12, c: C.dim)])),
-                  Container(width: 18, height: 18, decoration: BoxDecoration(shape: BoxShape.circle, color: speed == label ? C.ink : Colors.transparent, border: Border.all(color: speed == label ? C.ink : C.border, width: 2))),
-                ]),
-              ),
-            ),
+        Row(children: [
+          for (final (i, t) in [0, ...tips].indexed) ...[
+            if (i > 0) const SizedBox(width: 8),
+            Expanded(child: Chip2(t == 0 ? 'None' : '$t%', on: t == tipNow, h: 42, size: 13, pad: 4, w: w6, onTap: () => setState(() => tipPct = t))),
+          ],
+        ]),
+      ],
+      if (l.signedIn && cfg.feature('rewards')) ...[
+        const SizedBox(height: 18),
+        const Kicker('The Cut'),
+        const SizedBox(height: 4),
+        if (cfg.feature('pay_with_points') && l.points >= l.minRedeem && l.points > 0)
+          SwitchRow(
+            label: 'Pay with points (${pts(l.points)} = ${cents(l.points * 100 ~/ math.max(1, l.redeemPerDollar))})',
+            on: usePoints,
+            onTap: () => setState(() {
+              usePoints = !usePoints;
+              _quote = null;
+            }),
           ),
-        const SizedBox(height: 10),
-        const Kicker('Drop-off'),
-        const SizedBox(height: 8),
-        optRow(const ['Hand it to me', 'Leave at door'], drop, (v) => setState(() => drop = v)),
+        for (final r in freeItems)
+          SwitchRow(
+            label: '${r['name']} · ${pts((r['points_cost'] as num?) ?? 0)} pts',
+            on: rewardId == r['id'],
+            onTap: () => setState(() {
+              rewardId = rewardId == r['id'] ? null : r['id'] as String;
+              _quote = null;
+            }),
+          ),
       ],
       const SizedBox(height: 18),
-      const Kicker('Tip'),
+      const Kicker('Promo Code'),
       const SizedBox(height: 8),
-      optRow(const ['None', '15%', '20%', '25%'], tipPick, (v) => setState(() => tip = v)),
+      Row(children: [
+        Expanded(child: Field(controller: promoIn, hint: 'Code', h: 44, ls: 1)),
+        const SizedBox(width: 8),
+        Pill(promo == null ? 'Apply' : 'Remove', h: 44, size: 12, expand: false, pad: 16, outline: true, onTap: () => setState(() {
+              promo = promo == null ? promoIn.text.trim().toUpperCase() : null;
+              if (promo == null) promoIn.clear();
+              _quote = null;
+            })),
+      ]),
       const SizedBox(height: 18),
       const Kicker('Notes'),
       const SizedBox(height: 8),
-      Field(hint: isDel ? 'Gate code, leave at door…' : 'Anything the kitchen should know?', h: 46),
+      Field(controller: notes, hint: isDel ? 'Gate code, leave at door…' : 'Anything the kitchen should know?', h: 46),
       const SizedBox(height: 18),
-      ..._totals(),
-      const SizedBox(height: 18),
-      Container(
-        constraints: const BoxConstraints(minHeight: 50),
-        decoration: const BoxDecoration(border: Border.symmetric(horizontal: BorderSide(color: C.line))),
-        child: Row(children: [Expanded(child: Tx('Visa •••• [0000]', size: 14)), Tx('Change ›', size: 14, c: C.dim)]),
+      FutureBuilder<Json>(
+        future: _quoteNow(),
+        builder: (context, snap) {
+          if (snap.connectionState != ConnectionState.done) {
+            return const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator(strokeWidth: 2, color: C.ink)));
+          }
+          if (snap.hasError) {
+            return Column(children: [
+              Tx(QsrApiException.from(snap.error!).friendly, size: 13, c: C.red, align: TextAlign.center),
+              const SizedBox(height: 10),
+              Pill('Try again', h: 42, size: 12, outline: true, onTap: () => setState(() => _quote = null)),
+            ]);
+          }
+          final q = snap.data!;
+          final errors = [for (final e in (q['errors'] as List? ?? const [])) '$e'];
+          final warnings = [for (final e in (q['warnings'] as List? ?? const [])) '$e'];
+          final earn = (q['earn_points_estimate'] as num?) ?? 0;
+          final blocked = errors.isNotEmpty || (isDel && delivery == null);
+          return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            for (final w in warnings) Padding(padding: const EdgeInsets.only(bottom: 6), child: Tx(w, size: 12, c: C.gold)),
+            for (final e in errors) Padding(padding: const EdgeInsets.only(bottom: 6), child: Tx(e, size: 13, c: C.red)),
+            ..._totals(q),
+            if (earn > 0) Padding(padding: const EdgeInsets.only(top: 8), child: Tx(l.signedIn ? 'You\'ll earn ${pts(earn)} ${l.pointsLabel} on this order.' : 'Members earn ${pts(earn)} ${l.pointsLabel} on this order.', size: 12, c: C.mute)),
+            const SizedBox(height: 14),
+            Tx(cfg.text('checkout_note', 'Payment is handled by Toast. Your order goes to the kitchen once Toast confirms it.'), size: 12, c: C.dim, h: 1.45),
+            if (err != null) Padding(padding: const EdgeInsets.only(top: 12), child: Semantics(liveRegion: true, child: Tx(err!, size: 13, c: C.red, align: TextAlign.center))),
+            const SizedBox(height: 14),
+            Pill(busy ? 'Working…' : 'Pay ${cents((q['total_cents'] as num?) ?? 0)} with Toast', onTap: busy || blocked ? null : () => _place(q)),
+          ]);
+        },
       ),
-      const SizedBox(height: 18),
-      Pill('Place Order · ${money(total)}', onTap: count == 0 ? null : _placeOrder),
     ]);
   }
 
-  Widget _placed(BuildContext context, bool canCancel, bool windowClosed, String cancelLabel, {Key? key}) {
-    final titles = isDel ? ['Order placed', 'Preparing', 'On the Way', 'Delivered'] : ['Order placed', 'Preparing', 'Ready', 'Picked Up'];
-    final who = ref.read(pcdProvider).guest ? 'Jordan' : 'Rachel';
-    final steps = isDel
-        ? [('Order placed', '7:02 PM'), ('Preparing at $spot', '7:05 PM'), ('Picked up by your driver', '[Driver name] · DoorDash'), ('Delivered', 'Estimated 7:40 PM')]
-        : [('Order placed', '7:02 PM'), ('Preparing at $spot', '7:05 PM'), ('Ready for pickup', 'Estimated 7:25 PM'), ('Picked up', 'Enjoy, $who')];
-    final mapTag = ['Order placed', 'Driver waiting at ${spot.split(' ').first}', '${speed == 'Priority' ? 'Priority · ' : ''}8 min away', 'Delivered · $drop'][lvl];
+  Widget _placed(BuildContext context, {Key? key}) {
+    final o = placed ?? const {};
+    final del = o['fulfillment_mode'] == 'DELIVERY';
+    final store = asJson(o['store']);
+    final where = '${store['name'] ?? venue.name}';
+    final titles = del ? ['Order placed', 'Preparing', 'On the Way', 'Delivered'] : ['Order placed', 'Preparing', 'Ready', 'Picked Up'];
+    final cancelled = const {'CANCELLED', 'REFUNDED'}.contains(o['status']);
+    final promised = DateTime.tryParse('${o['promised_at']}')?.toLocal();
+    String hm(DateTime? t) => t == null ? '' : '${t.hour % 12 == 0 ? 12 : t.hour % 12}:${t.minute.toString().padLeft(2, '0')} ${t.hour < 12 ? 'AM' : 'PM'}';
+    final events = asJsonList(o['events']);
+    DateTime? at(String to) => DateTime.tryParse('${events.where((e) => e['to'] == to).firstOrNull?['at']}')?.toLocal();
+    final steps = [
+      ('Order placed', hm(DateTime.tryParse('${o['placed_at']}')?.toLocal())),
+      ('Preparing at $where', hm(at('PREPARING'))),
+      (del ? 'On the way' : 'Ready for pickup', at('READY') != null ? hm(at('READY')) : 'Estimated ${hm(promised)}'),
+      (del ? 'Delivered' : 'Picked up', hm(at('COMPLETED'))),
+    ];
+    final items = asJsonList(o['items']);
+    final pos = '${o['pos_status']}';
     return ListView(key: key, padding: EdgeInsets.fromLTRB(20, topPad(context), 20, 24), children: [
-      Header(titles[lvl], back: true, onBack: () => setState(() => screen = 'menu'), sub: '$spot · Order #[0000]'),
+      Header(cancelled ? 'Cancelled' : titles[lvl], back: true, onBack: () => setState(() => screen = 'menu'), sub: '$where · Order #${o['order_number'] ?? ''}'),
       const SizedBox(height: 18),
-      if (isDel) ...[
-        Container(
-          height: 210,
-          clipBehavior: Clip.antiAlias,
-          decoration: BoxDecoration(color: const Color(0xFF1E1E1E), borderRadius: BorderRadius.circular(18), border: Border.all(color: C.border)),
-          child: Stack(children: [
-            Positioned.fill(child: Semantics(label: 'Map showing your driver on the way', child: CustomPaint(painter: _MapPainter(lvl)))),
-            Positioned(
-              left: 12,
-              top: 12,
-              child: Container(
-                height: 30,
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                alignment: Alignment.center,
-                decoration: BoxDecoration(color: const Color(0xD9111111), borderRadius: BorderRadius.circular(999)),
-                child: Tx(mapTag, size: 12, w: w6),
-              ),
-            ),
-          ]),
-        ),
-        const SizedBox(height: 18),
-        Panel(
-          pad: const EdgeInsets.all(12),
-          child: Row(children: [
-            Container(width: 46, height: 46, alignment: Alignment.center, decoration: const BoxDecoration(shape: BoxShape.circle, color: C.border), child: Tx('DR', size: 14, w: w6)),
-            const SizedBox(width: 12),
-            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Tx('[Driver name]', size: 15, w: w6), Tx('[Car] · [Plate] · DoorDash', size: 12, c: C.dim)])),
-            RoundBtn(icon: Ic.phone, size: 42, border: C.border, label: 'Call driver', onTap: () => toast(context, 'Calling your driver…')),
-            const SizedBox(width: 8),
-            RoundBtn(icon: Ic.chat, size: 42, border: C.border, label: 'Message driver', onTap: () => toast(context, 'Opening messages…')),
-          ]),
-        ),
-        const SizedBox(height: 18),
-      ],
       Stack(children: [
         Positioned.fill(child: ClipRRect(borderRadius: BorderRadius.circular(18), child: const ColoredBox(color: C.black, child: Stripes(alpha: 0.04)))),
         Container(
           padding: const EdgeInsets.all(18),
           decoration: BoxDecoration(borderRadius: BorderRadius.circular(18), border: Border.all(color: C.border)),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Tx(lvl == 3 ? 'Completed' : (isDel ? 'Arriving' : 'Ready'), size: 11, w: w7, ls: 2, c: C.dim, upper: true),
+            Tx(lvl == 3 ? 'Completed' : (del ? 'Arriving' : 'Ready'), size: 11, w: w7, ls: 2, c: C.dim, upper: true),
             const SizedBox(height: 6),
-            Tx(eta, size: 34, w: w7, h: 1.1),
+            Tx(lvl == 3 ? 'Enjoy' : (promised == null ? 'Soon' : hm(promised)), size: 34, w: w7, h: 1.1),
             const SizedBox(height: 12),
             Bar(const [0.15, 0.40, 0.72, 1.0][lvl]),
+            const SizedBox(height: 10),
+            Tx(
+              switch (pos) {
+                'ACCEPTED' || 'SENT' => 'Sent to the kitchen through Toast.',
+                'QUEUED_OFFLINE' || 'FAILED' => 'The restaurant has your order and is entering it now.',
+                _ => 'Paid through Toast.',
+              },
+              size: 12,
+              c: C.dim,
+            ),
           ]),
         ),
       ]),
@@ -844,97 +1157,39 @@ class _OrderState extends ConsumerState<OrderScreen> {
               decoration: BoxDecoration(shape: BoxShape.circle, color: k < lvl ? C.ink : (k == lvl ? C.red : Colors.transparent), border: Border.all(color: k < lvl ? C.ink : (k == lvl ? C.red : C.border), width: 2)),
             ),
             const SizedBox(width: 12),
-            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Tx(t, size: 15, w: w6, c: k <= lvl ? C.ink : const Color(0xFF8A8A87)), Tx(s2, size: 12, c: C.dim)])),
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Tx(t, size: 15, w: w6, c: k <= lvl ? C.ink : C.faint), if (s2.isNotEmpty) Tx(s2, size: 12, c: C.dim)])),
           ]),
         ),
-      Tap(
-        onTap: _advance,
-        label: 'Demo: next status',
-        child: CustomPaint(
-          painter: _DashBorder(),
-          child: SizedBox(height: 44, child: Center(child: Tx('Demo: next status ›', size: 12, c: C.dim))),
-        ),
-      ),
-      const SizedBox(height: 18),
       Row(children: [
-        Expanded(child: Pill(isDel ? 'Message driver' : 'Call ${spot.split(' ').first}', h: 46, size: 13, ls: 0, outline: true, onTap: () => toast(context, isDel ? 'Opening messages…' : 'Calling ${spot.split(' ').first}…'))),
+        Expanded(
+          child: Pill('Call ${where.split(' ').first}', h: 46, size: 13, ls: 0, outline: true, onTap: () {
+            final p = store['phone'] as String?;
+            if (p != null) {
+              launchTel(p);
+            } else {
+              toast(context, 'Calling $where…');
+            }
+          }),
+        ),
         const SizedBox(width: 8),
-        Expanded(child: Pill('Get help', h: 46, size: 13, ls: 0, outline: true, onTap: () => context.push('/concierge'))),
+        Expanded(child: Pill('Get help', h: 46, size: 13, ls: 0, outline: true, onTap: () => context.push('/concierge?q=${Uri.encodeComponent('I need help with my order')}'))),
       ]),
-      if (canCancel) ...[const SizedBox(height: 18), Pill(cancelLabel, h: 44, size: 13, ls: 0, outline: true, onTap: _cancelActive)],
-      if (windowClosed) ...[const SizedBox(height: 18), Tx('Past the 5-minute window to cancel. Need a change? Tap Get help.', size: 12, c: C.dim, align: TextAlign.center)],
       const SizedBox(height: 18),
       const Kicker('Order Details'),
-      _orderLines(),
-      KV(isDel ? 'Deliver to' : 'Pick up at', isDel ? '[Your address]' : spot, kColor: C.dim),
-      ..._totals(),
+      for (final it in items)
+        Container(
+          padding: const EdgeInsets.symmetric(vertical: 10),
+          decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: C.line))),
+          child: Row(children: [
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Tx('${it['quantity']} × ${it['name']}', size: 14, w: w6), if ('${it['summary'] ?? ''}'.isNotEmpty) Tx('${it['summary']}', size: 12, c: C.dim)])),
+            Tx(cents((it['line_total_cents'] as num?) ?? 0), size: 14, w: w6),
+          ]),
+        ),
+      const SizedBox(height: 8),
+      KV('Total', cents((o['total_cents'] as num?) ?? 0), kColor: C.dim),
+      if (((o['loyalty_points_earned'] as num?) ?? 0) > 0) KV('Points earned', '+${pts((o['loyalty_points_earned'] as num?) ?? 0)}', kColor: C.dim, last: true),
     ]);
   }
+
 }
 
-class _DashBorder extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size size) {
-    final p = Paint()..color = C.border..style = PaintingStyle.stroke;
-    final path = Path()..addRRect(RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(999)));
-    for (final m in path.computeMetrics()) {
-      for (double d = 0; d < m.length; d += 6) {
-        canvas.drawPath(m.extractPath(d, d + 3), p);
-      }
-    }
-  }
-
-  @override
-  bool shouldRepaint(_DashBorder o) => false;
-}
-
-/// The delivery map: streets, a park, the route and the driver dot.
-class _MapPainter extends CustomPainter {
-  _MapPainter(this.lvl);
-  final int lvl;
-  static const route = [Offset(60, 40), Offset(140, 40), Offset(140, 150), Offset(205, 150), Offset(285, 185)];
-  static const driver = [Offset(60, 40), Offset(60, 40), Offset(170, 150), Offset(285, 185)];
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final s = math.max(size.width / 350, size.height / 210);
-    canvas.save();
-    canvas.translate((size.width - 350 * s) / 2, (size.height - 210 * s) / 2);
-    canvas.scale(s);
-    final big = Paint()..color = const Color(0xFF2C2C2C)..strokeWidth = 10;
-    final small = Paint()..color = const Color(0xFF262626)..strokeWidth = 4;
-    for (final y in [40.0, 150.0, 185.0]) {
-      canvas.drawLine(Offset(0, y), Offset(350, y), big);
-    }
-    for (final x in [60.0, 140.0, 285.0]) {
-      canvas.drawLine(Offset(x, 0), Offset(x, 210), big);
-    }
-    for (final y in [95.0, 120.0]) {
-      canvas.drawLine(Offset(0, y), Offset(350, y), small);
-    }
-    for (final x in [100.0, 230.0, 320.0]) {
-      canvas.drawLine(Offset(x, 0), Offset(x, 210), small);
-    }
-    canvas.drawRRect(RRect.fromRectAndRadius(const Rect.fromLTWH(190, 52, 80, 55), const Radius.circular(6)), Paint()..color = const Color(0xFF1A2A1E));
-    final path = Path()..moveTo(route.first.dx, route.first.dy);
-    for (final p in route.skip(1)) {
-      path.lineTo(p.dx, p.dy);
-    }
-    canvas.drawPath(path, Paint()..color = const Color(0xFF555555)..style = PaintingStyle.stroke..strokeWidth = 4..strokeCap = StrokeCap.round..strokeJoin = StrokeJoin.round);
-    final done = const [0.0, 0.0, 0.55, 1.0][lvl];
-    if (done > 0) {
-      final m = path.computeMetrics().first;
-      canvas.drawPath(m.extractPath(0, m.length * done), Paint()..color = C.red..style = PaintingStyle.stroke..strokeWidth = 4..strokeCap = StrokeCap.round..strokeJoin = StrokeJoin.round);
-    }
-    canvas.drawCircle(const Offset(60, 40), 9, Paint()..color = C.bg);
-    canvas.drawCircle(const Offset(60, 40), 9, Paint()..color = C.ink..style = PaintingStyle.stroke..strokeWidth = 2);
-    canvas.drawCircle(const Offset(285, 185), 10, Paint()..color = C.ink);
-    final d = driver[lvl];
-    canvas.drawCircle(d, 13, Paint()..color = C.red);
-    canvas.drawCircle(d, 13, Paint()..color = C.white..style = PaintingStyle.stroke..strokeWidth = 3);
-    canvas.restore();
-  }
-
-  @override
-  bool shouldRepaint(_MapPainter o) => o.lvl != lvl;
-}

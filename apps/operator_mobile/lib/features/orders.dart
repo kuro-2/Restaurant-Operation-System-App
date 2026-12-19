@@ -3,6 +3,7 @@ import 'package:design_tokens_kit/design_tokens_kit.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../pcd.dart';
 import '../state.dart';
 import '../widgets.dart';
 
@@ -49,7 +50,7 @@ class _OrdersTabState extends ConsumerState<OrdersTab> with SingleTickerProvider
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Orders'),
+        title: const PcdTitle('Orders'),
         actions: [IconButton(tooltip: 'Refresh', onPressed: () => ref.invalidate(activeOrdersProvider), icon: const Icon(Icons.refresh))],
         bottom: wide
             ? null
@@ -124,7 +125,7 @@ class _OrdersTabState extends ConsumerState<OrdersTab> with SingleTickerProvider
                   child: TabBarView(
                     controller: _tabs,
                     children: [
-                      column(isNew, 'No new orders. Pip is waiting…'),
+                      column(isNew, 'No new orders yet.'),
                       column(isCooking, 'Nothing on the grill.'),
                       column(isReady, 'No bags waiting.'),
                       column(isFailed, 'No POS failures. Nice!'),
@@ -356,7 +357,7 @@ class _OrderDetailState extends ConsumerState<_OrderDetail> {
               ListTile(
                 contentPadding: EdgeInsets.zero,
                 dense: true,
-                leading: FoodArt(i['art_key'] as String?, size: 36),
+                leading: ItemThumb(name: i['name'] as String? ?? '', size: 36),
                 title: Text('${i['quantity']}× ${i['name']}'),
                 subtitle: (i['summary'] as String? ?? '').isEmpty ? null : Text(i['summary'] as String),
                 trailing: Text(formatCents(asInt(i['line_total_cents']))),

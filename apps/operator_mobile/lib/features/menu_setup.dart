@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../pcd.dart';
 import '../state.dart';
 import '../widgets.dart';
 
@@ -31,7 +32,7 @@ class MenuSetupScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Menu setup'),
+        title: const PcdTitle('Menu setup'),
         actions: [IconButton(tooltip: 'Refresh', onPressed: () => refreshMenu(ref), icon: const Icon(Icons.refresh))],
       ),
       body: asyncBody(ref.watch(menuSetupProvider), (s) => _SetupBody(setup: s), retry: () => ref.invalidate(menuSetupProvider)),
@@ -207,7 +208,7 @@ class _ManualSection extends ConsumerWidget {
           label: const Text('Add a menu item'),
         ),
       const SizedBox(height: 20),
-      QsrSectionTitle('Categories', action: canEdit ? 'Add' : null, onAction: () => editCategory(context, ref)),
+      SectionTitle('Categories', action: canEdit ? 'Add' : null, onAction: () => editCategory(context, ref)),
       Text('The sections customers scroll through, in this order.', style: tt.bodySmall),
       const SizedBox(height: 6),
       if (cats.isEmpty) Text('No categories yet. Add one (for example "Burgers" or "Drinks") before adding items.', style: tt.bodyMedium),
@@ -246,7 +247,7 @@ class _ManualSection extends ConsumerWidget {
               : null,
         ),
       const SizedBox(height: 20),
-      QsrSectionTitle('Option groups', action: canEdit ? 'Add' : null, onAction: () => open(const OptionGroupEditor())),
+      SectionTitle('Option groups', action: canEdit ? 'Add' : null, onAction: () => open(const OptionGroupEditor())),
       Text('Choices customers make, like size, sauce or add-ons. Attach them to items in the item editor.', style: tt.bodySmall),
       const SizedBox(height: 6),
       if (groups.isEmpty) Text('No option groups yet.', style: tt.bodyMedium),
@@ -266,12 +267,12 @@ class _ManualSection extends ConsumerWidget {
         ),
       if (removed.isNotEmpty) ...[
         const SizedBox(height: 20),
-        const QsrSectionTitle('Removed items'),
+        const SectionTitle('Removed items'),
         Text('Items that were ordered before are kept here for order history. Bring one back any time.', style: tt.bodySmall),
         for (final i in removed)
           ListTile(
             contentPadding: EdgeInsets.zero,
-            leading: MenuImage(url: i['image_url'] as String?, artKey: i['art_key'] as String?, size: 40, radius: 8),
+            leading: ItemThumb(url: i['image_url'] as String?, name: i['name'] as String? ?? '', size: 40, radius: 8),
             title: Text(i['name'] as String),
             trailing: canEdit
                 ? TextButton(
@@ -430,7 +431,7 @@ class _ApiSection extends ConsumerWidget {
       if (!canEdit)
         Text('Your menu comes from the POS. To change an item, change it in the POS. Brand HQ manages the API keys.', style: tt.bodyMedium)
       else ...[
-        const QsrSectionTitle('1. Create an API key'),
+        const SectionTitle('1. Create an API key'),
         Text('Give the key to whoever runs your POS connection. Keep it secret: anyone with it can replace your menu.', style: tt.bodySmall),
         const SizedBox(height: 6),
         for (final k in keys)
@@ -452,7 +453,7 @@ class _ApiSection extends ConsumerWidget {
           child: FilledButton.tonalIcon(onPressed: () => _create(context, ref), icon: const Icon(Icons.add), label: const Text('Create API key')),
         ),
         const SizedBox(height: 20),
-        const QsrSectionTitle('2. Send your menu'),
+        const SectionTitle('2. Send your menu'),
         Text('Your POS (or your developer) sends the whole menu as JSON with an HTTP POST:', style: tt.bodySmall),
         const SizedBox(height: 6),
         Row(children: [
@@ -498,7 +499,7 @@ class _ApiSection extends ConsumerWidget {
         ),
         const SizedBox(height: 12),
       ],
-      const QsrSectionTitle('Recent imports'),
+      const SectionTitle('Recent imports'),
       if (imports.isEmpty) Text('Nothing received yet.', style: tt.bodyMedium),
       for (final r in imports)
         ExpansionTile(
@@ -737,7 +738,7 @@ class _ItemEditorState extends ConsumerState<ItemEditorScreen> {
       },
       child: Scaffold(
         appBar: AppBar(
-          title: Text(_isNew ? 'New menu item' : 'Edit item'),
+          title: PcdTitle(_isNew ? 'New menu item' : 'Edit item'),
           actions: [
             if (!_isNew) IconButton(tooltip: 'Remove from menu', onPressed: _saving ? null : _remove, icon: const Icon(Icons.delete_outline)),
           ],
@@ -1109,7 +1110,7 @@ class _OptionGroupEditorState extends ConsumerState<OptionGroupEditor> {
     final tt = Theme.of(context).textTheme;
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.group == null ? 'New option group' : 'Edit option group'),
+        title: PcdTitle(widget.group == null ? 'New option group' : 'Edit option group'),
         actions: [if (widget.group != null) IconButton(tooltip: 'Delete', onPressed: _delete, icon: const Icon(Icons.delete_outline))],
       ),
       bottomNavigationBar: SafeArea(

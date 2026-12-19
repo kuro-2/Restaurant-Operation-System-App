@@ -11,7 +11,7 @@
 	<key>NSCameraUsageDescription</key>
 	<string>Take a photo of a menu item.</string>
 	<key>CFBundleDisplayName</key>
-	<string>Pip's Restaurant</string>
+	<string>PCD Kitchen</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>

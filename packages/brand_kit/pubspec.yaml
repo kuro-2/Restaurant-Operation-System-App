@@ -1,0 +1,19 @@
+name: brand_kit
+description: Restaurant-configurable branding for the PCD apps. Palettes, fonts, logo, holiday themes with effects, feature switches and content, loaded from app_config and cached on the device.
+publish_to: none
+version: 1.0.0
+resolution: workspace
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.13.0
+  google_fonts: ^9.0.0
+  shared_preferences: ^2.3.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter

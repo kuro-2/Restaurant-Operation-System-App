@@ -3,7 +3,10 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
+import '../app.dart' show themeChoice;
+import '../live.dart';
 import '../state.dart';
 import '../ui.dart';
 
@@ -58,6 +61,10 @@ class _FamilyState extends ConsumerState<FamilyScreen> {
   @override
   Widget build(BuildContext context) {
     final s = ref.watch(pcdProvider);
+    final l = ref.watch(liveProvider);
+    final cfg = brandStore.config;
+    final me = l.fullName.isEmpty ? 'Guest' : l.fullName;
+    final since = DateTime.tryParse('${l.profile?['member_since'] ?? ''}');
     final prof = s.profile;
     final nutPick = (prof['nutrition'] as String?) ?? 'Hide';
     final myDiet = ((prof['diet'] as List?) ?? []).cast<String>();
@@ -76,27 +83,38 @@ class _FamilyState extends ConsumerState<FamilyScreen> {
           height: 56,
           alignment: Alignment.center,
           decoration: BoxDecoration(shape: BoxShape.circle, color: const Color(0xFF2A2A2A), border: Border.all(color: C.border)),
-          child: Tx('RM', size: 18, w: w6),
+          child: Tx(initials(me), size: 18, w: w6),
         ),
         const SizedBox(width: 14),
-        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Tx('Rachel Malvich', size: 22, w: w7), Tx('The Cut · Diamond member', size: 13, c: C.dim)])),
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Tx(me, size: 22, w: w7), Tx(l.signedIn ? '${cfg.text('membership_name', 'The Cut')} · ${l.tierName} member' : 'Guest', size: 13, c: C.dim)])),
       ]),
       Panel(
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           const Kicker('Membership'),
           const SizedBox(height: 4),
           Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-            Expanded(child: Tx('Diamond', size: 18, w: w6)),
-            Text.rich(TextSpan(children: [TextSpan(text: '\$50', style: ts(18, w: w7)), TextSpan(text: ' / month', style: ts(13, c: C.dim))])),
+            Expanded(child: Tx(l.signedIn ? l.tierName : 'Not a member yet', size: 18, w: w6)),
+            if (l.signedIn) Text.rich(TextSpan(children: [TextSpan(text: pts(l.points), style: ts(18, w: w7)), TextSpan(text: ' ${l.pointsLabel}', style: ts(13, c: C.dim))])),
           ]),
           const SizedBox(height: 4),
-          Tx('Charged automatically to Visa •••• [0000] on the [date] of each month.', size: 13, c: C.mute, h: 1.45),
+          Tx(
+            l.signedIn
+                ? [
+                    if (l.memberId.isNotEmpty) 'Member ${l.memberId}',
+                    if (since != null) 'since ${since.year}',
+                    if (l.nextTier != null) '${pts(l.toNextTier)} to ${l.nextTier!['name']}',
+                  ].join(' · ')
+                : 'Join ${cfg.text('membership_name', 'The Cut')} to earn ${l.earnRate} point for every \$1.',
+            size: 13,
+            c: C.mute,
+            h: 1.45,
+          ),
         ]),
       ),
       Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         const Kicker('Family on Your Membership'),
         const SizedBox(height: 6),
-        _famRow('Rachel Malvich', 'Member', 'RM'),
+        _famRow(me, l.signedIn ? 'Member' : 'Guest', initials(me)),
         for (final (i, f) in s.family.indexed)
           _famRow(
             f['name'] as String,
@@ -243,6 +261,27 @@ class _FamilyState extends ConsumerState<FamilyScreen> {
           _link('Payment method', () => context.push('/wallet')),
           _link('Points history', () => context.go('/cut')),
           _link('Notifications', () => toast(context, 'Notifications are on for reservations and orders.')),
+          if (cfg.allowToggle('customer'))
+            ValueListenableBuilder<String?>(
+              valueListenable: themeChoice,
+              builder: (_, v, _) {
+                final cur = v ?? cfg.defaultMode('customer');
+                return Container(
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: C.line))),
+                  child: Row(children: [
+                    Expanded(child: Tx('Appearance', size: 15, w: w6)),
+                    for (final (k, label) in const [('dark', 'Dark'), ('light', 'Light'), ('system', 'Auto')]) ...[
+                      const SizedBox(width: 6),
+                      Chip2(label, on: cur == k, h: 32, size: 12, pad: 12, onTap: () async {
+                        themeChoice.value = k;
+                        (await SharedPreferences.getInstance()).setString('pcdThemeMode', k);
+                      }),
+                    ],
+                  ]),
+                );
+              },
+            ),
           _link('Change membership', () => setState(() => tierOpen = !tierOpen)),
           AnimatedSize(
             duration: const Duration(milliseconds: 200),
@@ -265,6 +304,7 @@ class _FamilyState extends ConsumerState<FamilyScreen> {
           Tap(
             onTap: () {
               ref.read(pcdProvider.notifier).signOut();
+              ref.read(liveProvider.notifier).signOut();
               context.go('/home');
             },
             label: 'Log out',

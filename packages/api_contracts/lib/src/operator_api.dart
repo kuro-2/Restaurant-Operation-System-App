@@ -202,4 +202,67 @@ class OperatorApi {
       .subscribe();
 
   Future<void> unwatch(RealtimeChannel channel) => _client.removeChannel(channel);
+
+  // ---------- app studio: every setting the two apps read (branding, holidays, content, concierge, features) ----------
+  Future<Json> appConfig(String brandId) => _obj('op_app_config', {'p_brand_id': brandId});
+  Future<Json> publicAppConfig(String brandId) => _obj('app_config', {'p_brand_id': brandId});
+  Future<Json> publicAppConfigBySlug(String slug) => _obj('app_config_by_slug', {'p_slug': slug});
+  Future<Json> saveAppConfig(String brandId, String section, Json data, {int? expectedVersion, String? note}) => _obj('op_save_app_config',
+      {'p_brand_id': brandId, 'p_section': section, 'p_data': data, 'p_expected_version': expectedVersion, 'p_note': note});
+  Future<List<Json>> appConfigHistory(String brandId, String section) async =>
+      asJsonList(await _rpc<Object?>('op_app_config_history', {'p_brand_id': brandId, 'p_section': section}));
+  Future<Json> restoreAppConfig(String brandId, String section, int version) =>
+      _obj('op_restore_app_config', {'p_brand_id': brandId, 'p_section': section, 'p_version': version});
+
+  /// Uploads a logo, picture or video to the public `brand-assets` bucket and returns its address.
+  Future<String> uploadBrandAsset(String brandId, Uint8List bytes, {String? fileName}) => guard(() async {
+        final type = imageTypeOf(bytes) ?? _otherType(bytes, fileName);
+        if (type == null) throw const QsrApiException('Use a PNG, JPG, WebP, SVG or MP4 file.');
+        if (bytes.length > 20 * 1024 * 1024) throw const QsrApiException('That file is over 20 MB.');
+        final rnd = Random.secure();
+        final name = List.generate(20, (_) => 'abcdefghijklmnopqrstuvwxyz0123456789'[rnd.nextInt(36)]).join();
+        final path = '$brandId/$name.${type.ext}';
+        final bucket = _client.storage.from('brand-assets');
+        await bucket.uploadBinary(path, bytes, fileOptions: FileOptions(contentType: type.mime, cacheControl: '31536000'));
+        return bucket.getPublicUrl(path);
+      });
+
+  static ({String ext, String mime})? _otherType(Uint8List b, String? name) {
+    final n = (name ?? '').toLowerCase();
+    if (b.length > 8 && b[4] == 0x66 && b[5] == 0x74 && b[6] == 0x79 && b[7] == 0x70) return (ext: 'mp4', mime: 'video/mp4');
+    if (b.length > 6 && b[0] == 0x47 && b[1] == 0x49 && b[2] == 0x46) return (ext: 'gif', mime: 'image/gif');
+    if (n.endsWith('.svg') || (b.length > 5 && String.fromCharCodes(b.take(200)).contains('<svg'))) return (ext: 'svg', mime: 'image/svg+xml');
+    return null;
+  }
+
+  // ---------- rewards ----------
+  Future<Json> loyaltySettings(String brandId) => _obj('op_loyalty_settings', {'p_brand_id': brandId});
+  Future<Json> saveLoyalty(String brandId, Json patch) => _obj('op_save_loyalty', {'p_brand_id': brandId, 'p': patch});
+  Future<Json> saveReward(String brandId, Json reward) => _obj('op_save_reward', {'p_brand_id': brandId, 'p': reward});
+  Future<Json> useVoucher(String brandId, String code) => _obj('op_use_voucher', {'p_brand_id': brandId, 'p_code': code});
+
+  // ---------- offers ----------
+  Future<Json> offers(String brandId) => _obj('op_offers', {'p_brand_id': brandId});
+  Future<Json> saveOffer(String brandId, Json offer) => _obj('op_save_offer', {'p_brand_id': brandId, 'p': offer});
+
+  // ---------- Toast, OpenTable, Guest 360 ----------
+  Future<Json> integrations(String brandId) => _obj('op_integrations', {'p_brand_id': brandId});
+  Future<Json> saveIntegration(String brandId, String? storeId, String provider, {String? mode, Json? settings, int? interval}) => _obj('op_save_integration',
+      {'p_brand_id': brandId, 'p_store_id': storeId, 'p_provider': provider, 'p_mode': mode, 'p_settings': settings, 'p_interval': interval});
+  /// Stores a key in the server's vault. It is never sent back: only a "…last4" hint is shown.
+  Future<Json> setIntegrationSecret(String brandId, String? storeId, String provider, String key, String value) => _obj('op_set_integration_secret',
+      {'p_brand_id': brandId, 'p_store_id': storeId, 'p_provider': provider, 'p_key': key, 'p_value': value});
+  Future<Json> syncToastMenu(String storeId) => _obj('op_sync_toast_menu', {'p_store_id': storeId});
+  Future<Json> syncOpenTable(String storeId) => _obj('op_sync_opentable', {'p_store_id': storeId});
+  Future<Json> guest360Backfill(String brandId) => _obj('op_guest360_backfill', {'p_brand_id': brandId});
+  Future<Json> guest360PushNow(String brandId) => _obj('op_guest360_push_now', {'p_brand_id': brandId});
+
+  // ---------- reservations ----------
+  Future<Json> reservations(String storeId, {DateTime? from, int days = 1}) => _obj('op_reservations', {
+        'p_store_id': storeId,
+        'p_from': from == null ? null : '${from.year.toString().padLeft(4, '0')}-${from.month.toString().padLeft(2, '0')}-${from.day.toString().padLeft(2, '0')}',
+        'p_days': days,
+      });
+  Future<Json> updateReservation(String reservationId, Json patch) => _obj('op_update_reservation', {'p_reservation_id': reservationId, 'p_patch': patch});
+
 }

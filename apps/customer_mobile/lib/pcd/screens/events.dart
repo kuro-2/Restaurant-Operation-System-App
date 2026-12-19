@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../live.dart';
 import '../state.dart';
 import '../ui.dart';
 
@@ -55,9 +56,8 @@ class _EventsState extends ConsumerState<PrivateEventsScreen> {
   @override
   void initState() {
     super.initState();
-    final s = ref.read(pcdProvider);
-    name.text = s.guest ? 'Jordan Ellis' : 'Rachel Malvich';
-    email.text = s.guest ? '' : 'rachel@primeconceptsdetroit.com';
+    name.text = ref.read(liveProvider).fullName;
+    email.text = ref.read(liveProvider).profile?['email'] as String? ?? '';
     final nt = widget.note;
     if (nt != null && nt.isNotEmpty) {
       scr = 'inq';
@@ -401,7 +401,7 @@ class _EventsState extends ConsumerState<PrivateEventsScreen> {
       child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         const Kicker('Inquiry Received'),
         const SizedBox(height: 8),
-        DotTitle('Thank you, ${(sent['name'] ?? 'Rachel').split(' ').first}', size: 28, h: 1.2),
+        DotTitle('Thank you, ${(sent['name'] ?? '').split(' ').first}', size: 28, h: 1.2),
         const SizedBox(height: 8),
         Tx('Our events team will reach out by ${reach == 'Email' ? 'email' : reach == 'Text' ? 'text' : 'phone'} to start planning.', size: 14, c: C.mute, h: 1.5),
         const SizedBox(height: 18),

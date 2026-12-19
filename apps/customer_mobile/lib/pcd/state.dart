@@ -56,8 +56,8 @@ class PcdStore extends Notifier<PcdState> {
     try {
       demo = Map<String, dynamic>.from(jsonDecode(p.getString(_kDemo) ?? '{}') as Map);
     } catch (_) {}
-    final who = Who.values.firstWhere((w) => w.name == p.getString(_kWho), orElse: () => Who.out);
-    state = state.copy(who: who, demo: demo, stay: who != Who.out);
+    // who is signed in follows the real account (LiveStore), not a saved flag
+    state = state.copy(demo: demo);
   }
 
   void _save() => _prefs?.setString(_kDemo, jsonEncode(state.demo));

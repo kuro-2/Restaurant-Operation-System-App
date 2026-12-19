@@ -60,7 +60,8 @@ class ThemeModeSetting extends Notifier<ThemeMode> {
   ThemeMode build() => switch (ref.read(prefsProvider).getString('op.theme')) {
         'light' => ThemeMode.light,
         'dark' => ThemeMode.dark,
-        _ => ThemeMode.system,
+        'system' => ThemeMode.system,
+        _ => ThemeMode.dark, // PCD is a dark brand; light and device-follow stay available in More
       };
 
   void set(ThemeMode mode) {

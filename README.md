@@ -11,7 +11,7 @@ A quick-service restaurant platform built from the *QSR Platform Master Implemen
   - Prima the concierge, The Edit (stories, specials, careers), The Cut. Socials RSVP and Private Events inquiries.
   - All PCD data is demo data kept on the device. Sign in on The Cut with the prefilled email for the Diamond member, or any other email for a guest.
   - The previous Pip's ordering app (Supabase-backed) is kept in `lib/pips_main.dart`: `flutter run -t lib/pips_main.dart`.
-- **Pip's Restaurant** (`apps/operator_mobile`) is the crew/manager/HQ app. Features:
+- **PCD Kitchen** (restaurant app, PCD design) (`apps/operator_mobile`) is the crew/manager/HQ app. Features:
   - Realtime kitchen board (New → Cooking → Ready) and a POS rescue queue.
   - Rush controls: pause, busy +15/30/60, and slot capacity.
   - Menu setup, one method per brand: **from the POS through a menu API**, or **built by hand** with photos, descriptions, allergens and options. See [docs/MENU_SETUP.md](docs/MENU_SETUP.md).
@@ -70,3 +70,4 @@ supabase db push --db-url "$env:DATABASE_URL"
 To seed and run the tests, use `psql -f supabase/seed.sql` and then `psql -f supabase/tests/functional_and_rls_test.sql`.
 
 Agent and contributor rules are in [AGENTS.md](AGENTS.md).
+- **Go-live checklist:** [docs/GO_LIVE_CHECKLIST.md](docs/GO_LIVE_CHECKLIST.md): accounts, services and work still needed to run PCD for real.

@@ -9,6 +9,8 @@ workspace:
   - packages/toast_modifier_engine
   - packages/payment_port
   - packages/api_contracts
+  - packages/concierge_engine
+  - packages/brand_kit
   - apps/customer_mobile
   - apps/operator_mobile
 

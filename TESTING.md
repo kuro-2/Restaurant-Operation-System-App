@@ -5,7 +5,7 @@ There are two apps and one shared backend:
 | App | Who uses it | Android | iPhone (no Mac needed) |
 |---|---|---|---|
 | **Prime Concepts Detroit** (`apps/customer_mobile`) | Customers: reserve, order, The Cut, wallet, concierge (demo data on the device) | APK | **https://kuro-2.github.io/Restaurant-Operation-System-App/** in Safari, or TestFlight |
-| **Pip's Restaurant** (`apps/operator_mobile`) | Crew/manager/HQ: kitchen board, rush controls, menu, refunds, POS, branding | APK | **https://kuro-2.github.io/Restaurant-Operation-System-App/restaurant/** in Safari, or TestFlight |
+| **PCD Kitchen** (restaurant) (`apps/operator_mobile`) | Crew/manager/HQ: kitchen board, rush controls, menu, refunds, POS, branding | APK | **https://kuro-2.github.io/Restaurant-Operation-System-App/restaurant/** in Safari, or TestFlight |
 
 Both talk to the live Supabase project `mjuxzellwtompiojnhph`. It already has the full schema, security rules and demo data.
 Orders, points, refunds and so on are real rows in that database. Payments and the Toast POS are **simulated**; see section 6.
@@ -51,12 +51,12 @@ Give `hq@pips.test` only to people you trust: it can change brand colours, offer
 The built APKs are on this PC:
 
 - `D:\qsr-platform\apps\customer_mobile\build\app\outputs\flutter-apk\app-release.apk` is the customer app (**Prime Concepts Detroit**). On The Cut, sign in with the prefilled email for the Diamond member, or any other email for a guest. The `alex@pips.test` account belongs to the previous Pip's app (`lib/pips_main.dart`).
-- `D:\qsr-platform\apps\operator_mobile\build\app\outputs\flutter-apk\app-release.apk` is the restaurant app (**Pip's Restaurant**).
+- `D:\qsr-platform\apps\operator_mobile\build\app\outputs\flutter-apk\app-release.apk` is the restaurant app (**PCD Kitchen**).
 
 To install:
 1. Copy both files to the phone using a USB cable, Google Drive, or by emailing them to yourself.
 2. On the phone, tap the file. If Android blocks it, allow **Install unknown apps** for the app you opened it from (Files, Drive or Chrome), then tap the file again.
-3. Open **Pip's** and **Pip's Restaurant**. The phone needs internet.
+3. Open **PCD** and **PCD Kitchen**. The phone needs internet.
 
 If the phone is plugged in with USB debugging on, you can install straight from the PC:
 ```powershell
@@ -81,7 +81,7 @@ Apple only lets you install native apps through Xcode on a Mac or through TestFl
 
 Both apps are published on GitHub Pages:
 - Pip's (customer): **https://kuro-2.github.io/Restaurant-Operation-System-App/**
-- Pip's Restaurant: **https://kuro-2.github.io/Restaurant-Operation-System-App/restaurant/**
+- PCD Kitchen (restaurant): **https://kuro-2.github.io/Restaurant-Operation-System-App/restaurant/**
 
 1. On the iPhone, open a link in **Safari**.
 2. Tap Share → **Add to Home Screen**. It then opens full-screen like a normal app. Add both if you want both.
@@ -130,7 +130,7 @@ Things a web app on iPhone can't do: Apple Wallet passes and push notifications.
 
 ## 4. End-to-end test script (use both phones)
 
-Use one phone as the **customer** (Pip's) and the other as the **restaurant** (Pip's Restaurant, signed in as `manager@pips.test`). Then swap: Android as customer, iPhone as restaurant.
+Use one phone as the **restaurant** (PCD Kitchen, signed in as `manager@pips.test`). Note: the PCD customer app runs on demo data and does not send orders to the restaurant yet (see docs/GO_LIVE_CHECKLIST.md, item 1). To place real orders for this test, run the older Pip's customer app (`flutter run -t lib/pips_main.dart` in apps/customer_mobile).
 
 **A. Guest order → kitchen → pickup**
 1. Customer: open Pip's, tap **Order as a guest**, and enter a name and a 10-digit phone number.
