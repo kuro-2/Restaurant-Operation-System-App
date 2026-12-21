@@ -4,8 +4,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../pcd.dart';
+import '../roles.dart';
 import '../state.dart';
 import '../widgets.dart';
+import 'menu.dart';
 
 class HomeTab extends ConsumerWidget {
   const HomeTab({super.key});
@@ -42,7 +44,7 @@ class _Dashboard extends ConsumerWidget {
     final counts = asJson(d['counts']);
     final accepting = state['accepting'] == true;
     final api = ref.read(opApiProvider);
-    final canControl = ctx.atLeast('SHIFT_LEAD');
+    final canControl = ctx.can(Perm.storeControls);
     final live = t.brightness == Brightness.dark ? const Color(0xFF2BD07A) : t.success;
     final snoozed = asDate(store['snooze_until'])?.isAfter(DateTime.now()) ?? false;
 
@@ -133,7 +135,14 @@ class _Dashboard extends ConsumerWidget {
         if (ctx.atLeast('STORE_MANAGER')) _CapacityCard(storeId: ctx.storeId),
       ],
       const SizedBox(height: 20),
-      SectionTitle('Sold out right now'),
+      SectionTitle(
+        'Sold out right now',
+        action: ctx.can(Perm.setStock) && asStrings(d['sold_out']).isNotEmpty ? 'All back in stock' : null,
+        onAction: () async {
+          final m = await act(context, () => ref.read(menuProvider.future));
+          if (m != null && context.mounted) await putAllBackInStock(context, ref, asJsonList(m['items']));
+        },
+      ),
       if (asStrings(d['sold_out']).isEmpty) Text('Everything is in stock.', style: tt.bodyMedium) else Wrap(spacing: 6, runSpacing: 6, children: [for (final s in asStrings(d['sold_out'])) QsrBadge(s)]),
       const SizedBox(height: 20),
       SectionTitle('Top items (7 days)'),

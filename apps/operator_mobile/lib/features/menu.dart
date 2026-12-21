@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../pcd.dart';
+import '../roles.dart';
 import '../state.dart';
 import '../widgets.dart';
 import 'menu_setup.dart';
@@ -62,9 +63,22 @@ class _ItemsState extends ConsumerState<_Items> {
         ..add(g['name'] as String)
         ..addAll(inGroup);
     }
+    final out = all.where((i) => i['stock_status'] == 'OUT_OF_STOCK').toList();
     final head = <Widget>[
       _MethodBanner(manual: manual),
       const SizedBox(height: 10),
+      if (out.isNotEmpty && ctx.can(Perm.setStock)) ...[
+        QsrCard(
+          padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+          child: Row(children: [
+            const QsrBadge('86', tone: QsrTone.chili),
+            const SizedBox(width: 10),
+            Expanded(child: Text('${out.length} item${out.length == 1 ? ' is' : 's are'} 86\'d right now.', style: tt.titleSmall)),
+            TextButton(onPressed: () => putAllBackInStock(context, ref, all), child: const Text('All back in stock')),
+          ]),
+        ),
+        const SizedBox(height: 10),
+      ],
       TextField(
         decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText: 'Find an item', isDense: true),
         onChanged: (v) => setState(() => _q = v.trim().toLowerCase()),
@@ -73,7 +87,9 @@ class _ItemsState extends ConsumerState<_Items> {
       Text(
         canBuild
             ? 'Tap an item to edit it or change its stock. Changes reach the customer app instantly.'
-            : 'Tap an item to change stock${ctx.atLeast('STORE_MANAGER') ? ', this store\'s price or visibility' : ''}. Changes reach the customer app instantly.',
+            : ctx.can(Perm.setStock)
+                ? 'Tap an item to change stock${ctx.atLeast('STORE_MANAGER') ? ', this store\'s price or visibility' : ''}. Changes reach the customer app instantly.'
+                : 'Tap an item to see it. Your shift lead can 86 an item or put it back.',
         style: tt.bodySmall,
       ),
       if (all.isEmpty)
@@ -83,7 +99,7 @@ class _ItemsState extends ConsumerState<_Items> {
             title: 'No menu items yet',
             message: manual
                 ? (canBuild ? 'Add your first item with the + button.' : 'Brand HQ adds items in Menu setup.')
-                : 'Items appear here once your POS sends the menu (Menu setup → API).',
+                : 'Items appear here once the menu comes in from your POS.',
           ),
         )
       else if (rows.isEmpty)
@@ -255,6 +271,9 @@ class _ItemRow extends ConsumerWidget {
                   Text('Name, description, photo and menu price come from your POS. Change them there.', style: tt.bodySmall),
                 ],
                 const SizedBox(height: 16),
+                if (!ctx.can(Perm.setStock))
+                  Text('Need to 86 this or put it back? Ask your shift lead.', style: tt.bodyMedium)
+                else ...[
                 Text('Stock', style: tt.titleSmall),
                 const SizedBox(height: 6),
                 SegmentedButton<String>(
@@ -279,6 +298,7 @@ class _ItemRow extends ConsumerWidget {
                   },
                   child: const Text('Save stock'),
                 ),
+                ],
                 if (ctx.atLeast('STORE_MANAGER')) ...[
                   const Divider(height: 28),
                   Text('At ${ctx.store['name']}', style: tt.titleSmall),
@@ -410,9 +430,9 @@ class _Promos extends ConsumerWidget {
                 onSelectionChanged: (v) => set(() => kind = v.first),
               ),
               const SizedBox(height: 8),
-              TextField(controller: value, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: kind == 'PERCENT_OFF' ? 'Percent off' : 'Dollars off')),
+              TextField(controller: value, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: InputDecoration(labelText: kind == 'PERCENT_OFF' ? 'Percent off' : 'Dollars off')),
               const SizedBox(height: 8),
-              TextField(controller: minSpend, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Minimum spend (\$)')),
+              TextField(controller: minSpend, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'Minimum spend (\$)')),
               if (ctx.isHq) SwitchListTile(contentPadding: EdgeInsets.zero, value: brandWide, onChanged: (v) => set(() => brandWide = v), title: const Text('All stores')),
               Text('Words like "guaranteed", "#1" or "lowest price" are blocked by policy.', style: Theme.of(c).textTheme.bodySmall),
             ]),
@@ -425,7 +445,9 @@ class _Promos extends ConsumerWidget {
       ),
     );
     if (ok != true || !context.mounted) return;
-    final v = double.tryParse(value.text) ?? 0;
+    if (title.text.trim().isEmpty) return snack(context, 'Give the offer a title.');
+    final v = double.tryParse(value.text.trim()) ?? 0;
+    if (v <= 0) return snack(context, 'Enter how much the offer takes off.');
     await act(
       context,
       () => ref.read(opApiProvider).createPromo(ctx.storeId, {
@@ -603,4 +625,37 @@ class _Loyalty extends ConsumerWidget {
     await act(context, () => ref.read(opApiProvider).updateLoyalty(ctx.brandId, {'earn_points_per_dollar': int.tryParse(earn.text), 'signup_bonus_points': int.tryParse(bonus.text)}), done: 'Loyalty updated.');
     ref.invalidate(menuProvider);
   }
+}
+
+/// One tap at open: every 86'd item goes back on sale (counted items are left alone).
+Future<void> putAllBackInStock(BuildContext context, WidgetRef ref, List<Json> items) async {
+  final ctx = ref.read(storeContextProvider)!;
+  final out = items.where((i) => i['stock_status'] == 'OUT_OF_STOCK').toList();
+  if (out.isEmpty) return snack(context, 'Everything is in stock.');
+  final names = out.map((i) => '${i['name']}').toList();
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (c) => AlertDialog(
+      title: Text('Put ${out.length} item${out.length == 1 ? '' : 's'} back in stock?'),
+      content: Text('${names.take(8).join(', ')}${names.length > 8 ? ' and ${names.length - 8} more' : ''}.\n\nGuests can order them again right away.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Not now')),
+        FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Back in stock')),
+      ],
+    ),
+  );
+  if (ok != true || !context.mounted) return;
+  final api = ref.read(opApiProvider);
+  var failed = 0;
+  for (final i in out) {
+    try {
+      await api.setStock(ctx.storeId, i['id'] as String, 'IN_STOCK');
+    } catch (_) {
+      failed++;
+    }
+  }
+  ref.invalidate(menuProvider);
+  ref.invalidate(dashboardProvider);
+  if (!context.mounted) return;
+  snack(context, failed == 0 ? 'All back in stock. Guests can order them now.' : '${out.length - failed} back in stock, $failed did not save. Try those again.');
 }

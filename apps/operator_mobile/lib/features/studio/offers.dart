@@ -65,8 +65,9 @@ class OffersStudio extends ConsumerWidget {
                     : Switch(
                         value: x['is_active'] == true,
                         onChanged: (v) async {
-                          final ctx = ref.read(storeContextProvider)!;
-                          await act(context, () => ref.read(opApiProvider).saveOffer(ctx.brandId, _payload(x)..['is_active'] = v), done: v ? 'Offer on.' : 'Offer off.');
+                          // On/off only: op_toggle_promo keeps HQ's approval (saving the whole offer
+                          // would send an approved offer back to HQ).
+                          await act(context, () => ref.read(opApiProvider).togglePromo(x['id'] as String, v), done: v ? 'Offer on.' : 'Offer off.');
                           ref.invalidate(_offersProvider);
                         },
                       ),

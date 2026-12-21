@@ -1,9 +1,12 @@
 import 'package:api_contracts/api_contracts.dart';
 import 'package:design_tokens_kit/design_tokens_kit.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../kitchen.dart';
 import '../pcd.dart';
+import '../roles.dart';
 import '../state.dart';
 import '../widgets.dart';
 import 'orders.dart';
@@ -14,7 +17,7 @@ class CustomersTab extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final ctx = ref.watch(storeContextProvider)!;
-    if (!ctx.atLeast('SHIFT_LEAD')) {
+    if (!ctx.can(Perm.guests)) {
       return Scaffold(
         appBar: AppBar(title: const PcdTitle('Guests')),
         body: const QsrEmptyState(title: 'Shift leads and managers only', message: 'Guest issues and loyalty are handled by your shift lead.'),
@@ -84,16 +87,32 @@ class _Refunds extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final tt = Theme.of(context).textTheme;
+    final ctx = ref.watch(storeContextProvider)!;
     return asyncBody(ref.watch(ticketsProvider), (d) {
       final refunds = asJsonList(d['refunds']);
       if (refunds.isEmpty) return const Center(child: Text('No refunds yet.'));
+      final open = refunds.where((r) => refundStage(r) == RefundStage.finishInToast).length;
       return ListView(padding: const EdgeInsets.all(12), children: [
-        Text('Every refund runs twice: on the card (payment provider) and in Toast (void or refund), so the books match.', style: tt.bodySmall),
+        Text(
+          open == 0
+              ? 'A refund shows as refunded only once Toast confirms it.'
+              : '$open refund${open == 1 ? '' : 's'} still need finishing in Toast. Do it there, then tap "Done in Toast".',
+          style: tt.bodySmall,
+        ),
         for (final r in refunds)
           ListTile(
             contentPadding: EdgeInsets.zero,
-            title: Text('#${r['order_number']} · ${formatCents(asInt(r['amount_cents']))} · ${refundReasons[r['reason']] ?? r['reason']}'),
-            subtitle: Text('${(r['scope'] as String).replaceAll('_', ' ').toLowerCase()} · card ${r['psp']} · POS ${r['toast']} · ${ago(asDate(r['created_at']))}'),
+            title: Text('#${r['order_number']} · ${refundLine(r, formatCents, refundReasons)}'),
+            subtitle: Text('${'${r['scope'] ?? ''}'.replaceAll('_', ' ').toLowerCase()} · ${ago(asDate(r['created_at']))}'),
+            trailing: refundStage(r) == RefundStage.finishInToast && ctx.can(Perm.finishToastRefund) && r['id'] != null
+                ? TextButton(
+                    onPressed: () async {
+                      await act(context, () => ref.read(opApiProvider).markToastRefundDone(r['id'] as String), done: 'Marked as done in Toast.');
+                      ref.invalidate(ticketsProvider);
+                    },
+                    child: const Text('Done in Toast'),
+                  )
+                : QsrBadge(refundStageLabel(refundStage(r)).split(' · ').first, tone: refundStageTone(refundStage(r))),
           ),
       ]);
     }, retry: () => ref.invalidate(ticketsProvider));
@@ -115,6 +134,7 @@ class _MembersState extends ConsumerState<_Members> {
   @override
   Widget build(BuildContext context) {
     final tt = Theme.of(context).textTheme;
+    final canAdjust = ref.watch(storeContextProvider)!.can(Perm.adjustPoints);
     return Column(children: [
       Padding(
         padding: const EdgeInsets.all(12),
@@ -142,7 +162,7 @@ class _MembersState extends ConsumerState<_Members> {
                   title: Text('${c['name']}${c['tier'] != null ? ' · ${c['tier']}' : ''}'),
                   subtitle: Text('${c['phone'] ?? c['email'] ?? ''} · ${c['visits']} visits · ${formatCents(asInt(c['spent_cents']))}${c['days_since_last'] != null ? ' · last ${c['days_since_last']}d ago' : ''}'),
                   trailing: Text('${c['points'] ?? 0} pts', style: tt.titleSmall),
-                  onTap: () => _adjust(context, c),
+                  onTap: canAdjust ? () => _adjust(context, c) : null,
                 );
               },
             );
@@ -153,27 +173,41 @@ class _MembersState extends ConsumerState<_Members> {
   }
 
   Future<void> _adjust(BuildContext context, Json c) async {
-    final delta = TextEditingController(text: '100');
+    final amount = TextEditingController(text: '100');
     final reason = TextEditingController(text: 'Goodwill');
+    var add = true; // Add / Remove instead of a minus sign (the iPhone number pad has none)
     final ok = await showDialog<bool>(
       context: context,
-      builder: (d) => AlertDialog(
-        title: Text('Adjust points for ${c['name']}'),
-        content: Column(mainAxisSize: MainAxisSize.min, children: [
-          TextField(controller: delta, keyboardType: const TextInputType.numberWithOptions(signed: true), decoration: const InputDecoration(labelText: 'Points (+ or -)')),
-          const SizedBox(height: 8),
-          TextField(controller: reason, decoration: const InputDecoration(labelText: 'Reason (saved in the ledger)')),
-        ]),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(d, true), child: const Text('Save')),
-        ],
+      builder: (d) => StatefulBuilder(
+        builder: (d, set) => AlertDialog(
+          title: Text('Adjust points for ${c['name']}'),
+          content: Column(mainAxisSize: MainAxisSize.min, children: [
+            SegmentedButton<bool>(
+              segments: const [ButtonSegment(value: true, label: Text('Add')), ButtonSegment(value: false, label: Text('Remove'))],
+              selected: {add},
+              onSelectionChanged: (v) => set(() => add = v.first),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: amount,
+              keyboardType: TextInputType.number,
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+              decoration: const InputDecoration(labelText: 'Points'),
+            ),
+            const SizedBox(height: 8),
+            TextField(controller: reason, decoration: const InputDecoration(labelText: 'Reason (saved in the ledger)')),
+          ]),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(d, true), child: Text(add ? 'Add points' : 'Remove points')),
+          ],
+        ),
       ),
     );
     if (ok != true || !context.mounted) return;
-    final n = int.tryParse(delta.text.trim());
+    final n = int.tryParse(amount.text.trim());
     if (n == null || n == 0) return snack(context, 'Enter a number of points.');
-    await act(context, () => ref.read(opApiProvider).adjustPoints(c['id'] as String, n, reason.text.trim()), done: 'Points adjusted.');
+    await act(context, () => ref.read(opApiProvider).adjustPoints(c['id'] as String, add ? n : -n, reason.text.trim()), done: add ? 'Points added.' : 'Points removed.');
     setState(() => _f = _load());
   }
 }

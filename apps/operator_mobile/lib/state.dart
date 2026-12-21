@@ -72,6 +72,16 @@ class ThemeModeSetting extends Notifier<ThemeMode> {
 
 final themeModeProvider = NotifierProvider<ThemeModeSetting, ThemeMode>(ThemeModeSetting.new);
 
+/// The workspace page on screen ('home', 'orders', 'menu', 'guests', 'more'). Kept outside the
+/// widget tree so a config publish or theme change never sends a busy tablet back to Home.
+class WorkspacePage extends Notifier<String> {
+  @override
+  String build() => 'home';
+  void go(String page) => state = page;
+}
+
+final workspacePageProvider = NotifierProvider<WorkspacePage, String>(WorkspacePage.new);
+
 final storeContextProvider = Provider<StoreContext?>((ref) {
   final list = ref.watch(bootstrapProvider).value ?? const [];
   final selected = ref.watch(selectedStoreIdProvider);
@@ -134,6 +144,7 @@ final historyOrdersProvider = FutureProvider.autoDispose<List<Json>>((ref) async
 });
 
 final menuProvider = FutureProvider.autoDispose<Json>((ref) async {
+  ref.watch(liveTickProvider); // an 86 on one tablet shows on the others
   final ctx = ref.watch(storeContextProvider)!;
   return ref.read(opApiProvider).menu(ctx.storeId);
 });

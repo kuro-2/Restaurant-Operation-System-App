@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../pcd.dart';
+import '../roles.dart';
 import '../state.dart';
 import '../widgets.dart';
 import 'menu_setup.dart';
@@ -30,7 +31,7 @@ class MoreTab extends ConsumerWidget {
           subtitle: Text('${roleLabel(ctx.role)} · ${ctx.brandName} · ${ctx.store['name']}'),
         ),
         const Divider(),
-        if (ctx.atLeast('KITCHEN_STAFF'))
+        if (ctx.can(Perm.posStatus))
           ListTile(leading: const Icon(Icons.point_of_sale), title: const Text('POS connection'), subtitle: const Text('Connection, item mapping, failures'), onTap: () => open(const PosScreen())),
         if (ctx.atLeast('SHIFT_LEAD'))
           ListTile(leading: const Icon(Icons.storefront_outlined), title: const Text('Store settings & team'), onTap: () => open(const StoreSettingsScreen())),
@@ -82,7 +83,7 @@ class MoreTab extends ConsumerWidget {
       context: context,
       builder: (c) => AlertDialog(
         title: const Text('New gift card'),
-        content: TextField(controller: amount, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Amount', prefixText: '\$')),
+        content: TextField(controller: amount, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'Amount', prefixText: '\$')),
         actions: [
           TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
           FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Issue')),
@@ -90,7 +91,9 @@ class MoreTab extends ConsumerWidget {
       ),
     );
     if (ok != true || !context.mounted) return;
-    final r = await act(context, () => ref.read(opApiProvider).issueGiftCard(ctx.storeId, parseCents(amount.text) ?? 0));
+    final cents = parseCents(amount.text);
+    if (cents == null || cents <= 0) return snack(context, 'Enter an amount, like 25 or 12.50.');
+    final r = await act(context, () => ref.read(opApiProvider).issueGiftCard(ctx.storeId, cents));
     if (r == null || !context.mounted) return;
     await showDialog<void>(
       context: context,
@@ -162,6 +165,8 @@ class PosScreen extends ConsumerWidget {
             SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Auto-accept in the kitchen'), value: pi['auto_accept_orders'] == true, onChanged: (v) => setting('auto_accept_orders', v)),
             SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Hide items the POS marks sold out'), value: pi['hide_sold_out'] == true, onChanged: (v) => setting('hide_sold_out', v)),
             SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Alert me when a handoff fails'), value: pi['alert_on_failure'] == true, onChanged: (v) => setting('alert_on_failure', v)),
+            // Practice only: in a live store this would send every real order to Rescue.
+            if (ctx.training)
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('Simulate POS outage (testing)'),
@@ -191,7 +196,7 @@ class PosScreen extends ConsumerWidget {
             ),
           const SizedBox(height: 16),
           SectionTitle('Items missing a POS code (${asJsonList(p['unmapped']).length})'),
-          Text('These fail POS handoff until your POS sends them with an item code. Re-send the menu from your POS (Menu setup → API).', style: tt.bodySmall),
+          Text('These fail POS handoff until they have a POS item code. Read the menu from Toast again (App studio → Connections → Toast), or fix the code in your POS.', style: tt.bodySmall),
           for (final i in asJsonList(p['unmapped'])) ListTile(contentPadding: EdgeInsets.zero, dense: true, leading: ItemThumb(name: i['name'] as String? ?? '', size: 32), title: Text(i['name'] as String), trailing: const QsrBadge('Unmapped', tone: QsrTone.chili)),
           const SizedBox(height: 8),
           ExpansionTile(

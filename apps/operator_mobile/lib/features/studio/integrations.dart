@@ -278,13 +278,13 @@ class _ConnCardState extends ConsumerState<_ConnCard> {
             if (widget.store != null && widget.p.code == 'TOAST')
               OutlinedButton(onPressed: () async {
                 final r = await act(context, () => ref.read(opApiProvider).syncToastMenu(widget.store!));
-                if (r != null && context.mounted) snack(context, '${r['summary'] ?? r['message'] ?? 'Menu read from Toast.'}');
+                if (r != null && context.mounted) snack(context, r['queued'] == true ? 'Started. Toast is sending the menu; check Recent activity in a minute.' : '${r['summary'] ?? r['message'] ?? 'Menu read from Toast.'}');
                 ref.invalidate(_intProvider);
               }, child: const Text('Read menu now')),
             if (widget.store != null && widget.p.code == 'OPENTABLE')
               OutlinedButton(onPressed: () async {
                 final r = await act(context, () => ref.read(opApiProvider).syncOpenTable(widget.store!));
-                if (r != null && context.mounted) snack(context, '${r['summary'] ?? r['message'] ?? 'Synced with OpenTable.'}');
+                if (r != null && context.mounted) snack(context, r['queued'] == true ? 'Started. OpenTable is syncing; check Recent activity in a minute.' : '${r['summary'] ?? r['message'] ?? 'Synced with OpenTable.'}');
                 ref.invalidate(_intProvider);
               }, child: const Text('Sync now')),
           ]),

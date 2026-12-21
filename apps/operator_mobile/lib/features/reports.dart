@@ -63,7 +63,11 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
       initialDateRange: _dates,
       helpText: 'Pick up to 3 months',
     );
-    if (picked == null) return;
+    if (picked == null || !mounted) return;
+    if (picked.end.difference(picked.start).inDays > 92) {
+      snack(context, 'Pick up to 3 months at a time.');
+      return;
+    }
     _range = ReportRange.custom;
     _dates = picked;
     _load();
@@ -122,6 +126,12 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
                 ),
               ),
               const SizedBox(height: 8),
+              // Tapping the selected "Pick dates" segment again does nothing, so offer a way back in.
+              if (_range == ReportRange.custom)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(onPressed: () => _pickRange(ReportRange.custom), icon: const Icon(Icons.edit_calendar_outlined), label: const Text('Change dates')),
+                ),
               Text(_label(_dates), style: Theme.of(context).textTheme.titleMedium),
             ]),
           );

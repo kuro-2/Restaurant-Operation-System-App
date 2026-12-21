@@ -314,6 +314,17 @@ class _ColorFieldState extends State<ColorField> {
     if (ok) widget.onChanged(v);
   }
 
+  // "Reset to PCD colours" and "Use these colours in the other app" change the value from
+  // outside: show it, so a later edit never saves a mix of old and new colours.
+  @override
+  void didUpdateWidget(ColorField old) {
+    super.didUpdateWidget(old);
+    if (widget.value != old.value && widget.value.toUpperCase() != ctl.text.trim().toUpperCase()) {
+      ctl.text = widget.value;
+      err = null;
+    }
+  }
+
   @override
   void dispose() {
     ctl.dispose();
