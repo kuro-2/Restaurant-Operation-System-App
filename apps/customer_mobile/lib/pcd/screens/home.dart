@@ -137,6 +137,10 @@ class _HomeState extends ConsumerState<HomeScreen> with TickerProviderStateMixin
     final ord = l.activeOrder;
     final olvl = switch (ord?['status']) { 'PREPARING' => 1, 'READY' => 2, 'COMPLETED' => 3, _ => 0 };
     final hasOrder = ord != null && din == null;
+    // a bag the guest started (saved on the device): one tap takes them back to it
+    final bag = ref.watch(bagProvider);
+    final bagStore = cfg.feature('ordering') ? bag.anyStore : null;
+    final hasBag = bagStore != null && !hasOrder && din == null;
     final rv = authed ? s.dined.where((x) => x['reviewed'] != true && x['at'] != rvSkip).firstOrNull : null;
     final showRv = rv != null || rvDoneName != null;
     final next = l.upcomingReservations.firstOrNull;
@@ -289,7 +293,8 @@ class _HomeState extends ConsumerState<HomeScreen> with TickerProviderStateMixin
             if (din != null) ...[const SizedBox(height: 16), _dining(context, din)],
             if (hasOrder) ...[const SizedBox(height: 16), _orderStrip(context, ord, olvl)],
             if (!hasOrder && din == null && next != null) ...[const SizedBox(height: 16), _resStrip(context, next)],
-            if (!hasOrder && din == null && next == null && cfg.feature('rewards')) ...[
+            if (hasBag) ...[const SizedBox(height: 16), _bagStrip(context, bag, bagStore)],
+            if (!hasOrder && din == null && next == null && !hasBag && cfg.feature('rewards')) ...[
               const SizedBox(height: 16),
               if (authed)
                 _cutStrip(
@@ -440,6 +445,29 @@ class _HomeState extends ConsumerState<HomeScreen> with TickerProviderStateMixin
           ]),
         ),
       );
+
+  /// "Your bag from Prime29 · 3 items": back to the order screen with the saved bag.
+  Widget _bagStrip(BuildContext context, BagState bag, String store) {
+    final name = venues().where((v) => v.storeId == store).firstOrNull?.name ?? 'your order';
+    final n = bag.count(store);
+    return Tap(
+      onTap: () => context.go('/order?store=$store'),
+      label: 'Your bag from $name, $n ${n == 1 ? 'item' : 'items'}',
+      child: Glass(
+        child: Row(children: [
+          const Ic(Ic.bag, size: 18),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Tx(bag.pending != null ? 'Finish your order' : 'Your bag from $name', size: 14, w: w6, max: 1),
+              Tx('$n ${n == 1 ? 'item' : 'items'} · ${cents(bag.subtotal(store))}', size: 12, c: C.soft),
+            ]),
+          ),
+          Tx('View ›', size: 12, w: w7, ls: 1, upper: true),
+        ]),
+      ),
+    );
+  }
 
   Widget _orderStrip(BuildContext context, Map<String, dynamic> ord, int olvl) {
     final del = ord['fulfillment_mode'] == 'DELIVERY';

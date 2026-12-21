@@ -1,6 +1,7 @@
-// Wallet (Wallet.dc.html): the dining check, the flip-over Diamond card with the member
-// code, gift cards, Scan Receipt to Pay (camera, check, tip, pay, paid), credits and
-// payment methods.
+// Wallet (Wallet.dc.html): the flip-over member card with the member ID, gift cards and
+// what your points are worth. Paying at the table is with your server as usual: the design's
+// Scan Receipt to Pay flow (camera, check, tip, pay) has no Toast check behind it yet, so it only
+// runs in a demo build (--dart-define=PCD_DEMO_PAY=true) and never tells a real guest they paid.
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -9,7 +10,6 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
-import '../data.dart';
 import '../live.dart';
 import '../state.dart';
 import '../ui.dart';
@@ -57,6 +57,11 @@ class _QrPainter extends CustomPainter {
   @override
   bool shouldRepaint(_QrPainter o) => o.color != color;
 }
+
+/// The demo-only Scan & Pay flow (fixed check, sample cards). Off in every real build.
+const demoPay = bool.fromEnvironment('PCD_DEMO_PAY');
+
+int _cents(Object? v, int or) => v is num ? v.toInt() : int.tryParse('$v') ?? or;
 
 class PayMethod {
   const PayMethod(this.id, this.chip, this.chipBg, this.chipFg, this.label, this.sub);
@@ -189,7 +194,8 @@ class _WalletState extends ConsumerState<WalletScreen> {
   Map<String, String>? paid;
   Timer? _t;
 
-  static const bill = [('2 × White Tiger Roll', 38.0), ('1 × Chicken Katsu', 26.0), ('2 × Spring Hand Roll', 18.0)];
+  // demo check, in integer cents
+  static const bill = [('2 × White Tiger Roll', 3800), ('1 × Chicken Katsu', 2600), ('2 × Spring Hand Roll', 1800)];
 
   @override
   void dispose() {
@@ -203,21 +209,26 @@ class _WalletState extends ConsumerState<WalletScreen> {
     final gcs = s.list('giftCards');
     final mine = gcs.where((g) => (g['to'] ?? '') == '').toList();
     final sent = gcs.where((g) => (g['to'] ?? '') != '').toList();
-    final dining = s.dining;
-    final crBal = (s.demo['creditBal'] as num?)?.toDouble() ?? 250;
+    final l = ref.watch(liveProvider);
+    final dining = demoPay ? s.dining : null;
+    final crBal = _cents(s.demo['creditBalCents'], 25000);
     final crApplied = s.demo['creditApplied'] == true && crBal > 0;
     final pms = payMethods(s);
     final pmSel = pms.firstWhere((m) => m.id == s.demo['payWith'], orElse: () => pms[1]);
 
-    final bSub = bill.fold(0.0, (n, b) => n + b.$2);
-    final bDisc = bSub * 0.1, bTax = (bSub - bDisc) * 0.06, bTip = bSub * tip / 100;
+    final bSub = bill.fold(0, (n, b) => n + b.$2);
+    final bDisc = (bSub * 10 / 100).round(), bTax = ((bSub - bDisc) * 6 / 100).round(), bTip = (bSub * tip / 100).round();
     final bGross = bSub - bDisc + bTax + bTip;
-    final bCredit = crApplied ? math.min(crBal, bGross) : 0.0;
+    final bCredit = crApplied ? math.min(crBal, bGross) : 0;
     final bTotal = bGross - bCredit;
+    final realCards = [for (final g in (l.profile?['gift_cards'] as List? ?? const [])) Map<String, dynamic>.from(g as Map)];
+    final birthday = l.profile?['birthday'];
 
     Widget overlay;
     if (card != null) {
       overlay = _giftCard(context, card!);
+    } else if (!demoPay) {
+      overlay = const SizedBox.shrink();
     } else if (scan == 'cam') {
       overlay = _camera(context);
     } else if (scan == 'bill') {
@@ -277,7 +288,7 @@ class _WalletState extends ConsumerState<WalletScreen> {
                               ],
                             ),
                           ),
-                          Tx(money(bGross - bCredit), size: 22, w: w7),
+                          Tx(cents(bGross - bCredit), size: 22, w: w7),
                         ],
                       ),
                       const SizedBox(height: 12),
@@ -302,7 +313,16 @@ class _WalletState extends ConsumerState<WalletScreen> {
               children: [
                 const Ic(Ic.receipt, color: C.dim),
                 const SizedBox(width: 12),
-                Expanded(child: Tx('When you dine with us, your check appears here automatically, with your perks already applied.', size: 13, c: C.mute, h: 1.45)),
+                Expanded(
+                  child: Tx(
+                    l.signedIn
+                        ? 'At the table, show your member card to your server. Your points and perks go on your check, and you pay your server as usual.'
+                        : 'Join The Cut and your member card lives here. Show it at the table to earn points on every visit.',
+                    size: 13,
+                    c: C.mute,
+                    h: 1.45,
+                  ),
+                ),
               ],
             ),
           ),
@@ -329,7 +349,24 @@ class _WalletState extends ConsumerState<WalletScreen> {
               ),
             ),
             const SizedBox(height: 10),
-            Tx(back ? 'Tap to flip back' : 'Tap the card to show your code', size: 12, c: C.dim),
+            Tx(back ? 'Tap to flip back' : 'Tap the card to show your member ID', size: 12, c: C.dim),
+            for (final g in realCards)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Panel(
+                  r: 14,
+                  pad: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  child: Row(children: [
+                    Expanded(
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Tx('PCD Gift Card ···· ${g['last4'] ?? ''}', size: 15, w: w6),
+                        Tx('${g['status'] ?? 'Active'}'.toLowerCase() == 'active' ? 'Give the card number to your server to use it' : '${g['status']}', size: 12, c: C.dim),
+                      ]),
+                    ),
+                    Tx(cents(_cents(g['balance_cents'], 0)), size: 15, w: w7),
+                  ]),
+                ),
+              ),
             if (mine.isNotEmpty) ...[
               const SizedBox(height: 6),
               for (final g in mine)
@@ -379,6 +416,7 @@ class _WalletState extends ConsumerState<WalletScreen> {
             ],
           ],
         ),
+        if (demoPay)
         Column(
           children: [
             Pill(
@@ -407,21 +445,33 @@ class _WalletState extends ConsumerState<WalletScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Tx(crBal > 0 ? '${money(crBal).replaceAll('.00', '')} points credit' : 'Points credit', size: 15, w: w6),
-                        Tx(
-                          crBal <= 0
-                              ? 'Your next credit unlocks at 2,500 points'
-                              : crApplied
-                              ? (dining != null ? 'Sent to your server for tonight\'s check' : 'Applies to your next check')
-                              : (crBal < 250 ? 'Remaining balance · tap to apply' : '2,500 points earned · tap to apply'),
-                          size: 12,
-                          c: C.dim,
-                        ),
+                        if (demoPay) ...[
+                          Tx(crBal > 0 ? '${cents(crBal).replaceAll('.00', '')} points credit' : 'Points credit', size: 15, w: w6),
+                          Tx(
+                            crBal <= 0
+                                ? 'Your next credit unlocks at 2,500 points'
+                                : crApplied
+                                ? (dining != null ? 'Sent to your server for tonight\'s check' : 'Applies to your next check')
+                                : (crBal < 25000 ? 'Remaining balance · tap to apply' : '2,500 points earned · tap to apply'),
+                            size: 12,
+                            c: C.dim,
+                          ),
+                        ] else ...[
+                          Tx(l.signedIn ? '${pts(l.points)} ${l.pointsLabel}' : 'Points', size: 15, w: w6),
+                          Tx(
+                            !l.signedIn
+                                ? 'Join The Cut to earn ${l.earnRate} point for every \$1'
+                                : (l.pointsValueCents > 0 ? 'Worth ${cents(l.pointsValueCents)} on orders, or redeem a reward on The Cut' : 'Earn ${l.earnRate} point for every \$1 you spend'),
+                            size: 12,
+                            c: C.dim,
+                          ),
+                        ],
                       ],
                     ),
                   ),
-                  if (!crApplied && crBal > 0) Pill('Apply', h: 38, size: 12, w: w7, ls: 1, expand: false, pad: 16, onTap: () => ref.read(pcdProvider.notifier).edit((d) => d['creditApplied'] = true)),
-                  if (crApplied) Tx('Sent ✓', size: 12, w: w6),
+                  if (demoPay && !crApplied && crBal > 0) Pill('Apply', h: 44, size: 12, w: w7, ls: 1, expand: false, pad: 16, onTap: () => ref.read(pcdProvider.notifier).edit((d) => d['creditApplied'] = true)),
+                  if (demoPay && crApplied) Tx('Sent ✓', size: 12, w: w6),
+                  if (!demoPay) Pill(l.signedIn ? 'Rewards' : 'Join', h: 44, size: 12, w: w7, ls: 1, expand: false, pad: 16, onTap: () => context.go('/cut')),
                 ],
               ),
             ),
@@ -435,12 +485,12 @@ class _WalletState extends ConsumerState<WalletScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Tx('\$75 birthday credit', size: 15, w: w6),
-                        Tx('Unlocks in your birthday month', size: 12, c: C.dim),
+                        Tx('Birthday treat', size: 15, w: w6),
+                        Tx(birthday != null ? 'Unlocks in your birthday month' : 'Add your birthday to your profile to get it', size: 12, c: C.dim),
                       ],
                     ),
                   ),
-                  Tx('Locked', size: 12, c: C.dim),
+                  if (birthday != null || !l.signedIn) Tx('Locked', size: 12, c: C.dim) else Tap(onTap: () => context.push('/family'), label: 'Add your birthday', child: SizedBox(height: 44, child: Center(widthFactor: 1, child: Tx('Add ›', size: 13, w: w6)))),
                 ],
               ),
             ),
@@ -489,6 +539,7 @@ class _WalletState extends ConsumerState<WalletScreen> {
               ),
           ],
         ),
+        if (demoPay)
         Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -502,7 +553,7 @@ class _WalletState extends ConsumerState<WalletScreen> {
             const PayWith(),
           ],
         ),
-        const AppleWalletButton(),
+        if (demoPay) const AppleWalletButton(),
       ],
     );
 
@@ -586,8 +637,10 @@ class _WalletState extends ConsumerState<WalletScreen> {
         ),
         Row(
           children: [
-            Expanded(child: Pill('Add to Apple Wallet', h: 46, size: 12, ls: 0, dark: true, onTap: () => toast(context, 'Added to Apple Wallet.'))),
-            const SizedBox(width: 8),
+            if (demoPay) ...[
+              Expanded(child: Pill('Add to Apple Wallet', h: 46, size: 12, ls: 0, dark: true, onTap: () => toast(context, 'Added to Apple Wallet.'))),
+              const SizedBox(width: 8),
+            ],
             Expanded(child: Pill('Reload', h: 46, size: 12, ls: 0, outline: true, onTap: () => context.go('/order'))),
           ],
         ),
@@ -747,14 +800,14 @@ class _WalletState extends ConsumerState<WalletScreen> {
     );
   }
 
-  Widget _bill(BuildContext context, Map<String, dynamic>? dining, double bSub, double bDisc, double bTax, double bTip, double bCredit, double bTotal, PayMethod pmSel) {
+  Widget _bill(BuildContext context, Map<String, dynamic>? dining, int bSub, int bDisc, int bTax, int bTip, int bCredit, int bTotal, PayMethod pmSel) {
     final rows = [
-      for (final (k, v) in bill) (k, money(v), C.ink, w4),
-      ('Diamond member 10%', '−${money(bDisc)}', C.mute, w4),
-      ('Tax', money(bTax), C.mute, w4),
-      ('Tip · $tip%', money(bTip), C.mute, w4),
-      if (bCredit > 0) ('Points credit', '−${money(bCredit)}', C.mute, w4),
-      ('Total', money(bTotal), C.ink, w7),
+      for (final (k, v) in bill) (k, cents(v), C.ink, w4),
+      ('Member 10%', '−${cents(bDisc)}', C.mute, w4),
+      ('Tax', cents(bTax), C.mute, w4),
+      ('Tip · $tip%', cents(bTip), C.mute, w4),
+      if (bCredit > 0) ('Points credit', '−${cents(bCredit)}', C.mute, w4),
+      ('Total', cents(bTotal), C.ink, w7),
     ];
     return ColoredBox(
       color: C.bg,
@@ -825,7 +878,7 @@ class _WalletState extends ConsumerState<WalletScreen> {
                               mainAxisAlignment: MainAxisAlignment.center,
                               children: [
                                 Tx('$t%', size: 14, w: w6, c: t == tip ? C.bg : C.ink),
-                                Opacity(opacity: 0.75, child: Tx(money(bSub * t / 100), size: 10, c: t == tip ? C.bg : C.ink)),
+                                Opacity(opacity: 0.75, child: Tx(cents((bSub * t / 100).round()), size: 10, c: t == tip ? C.bg : C.ink)),
                               ],
                             ),
                           ),
@@ -851,14 +904,14 @@ class _WalletState extends ConsumerState<WalletScreen> {
               children: [
                 if (split) ...[Tx('Your server is bringing the check to split. Your perks are already applied.', size: 13, c: C.soft, align: TextAlign.center), const SizedBox(height: 8)],
                 Pill(
-                  bTotal > 0 ? 'Pay ${money(bTotal)} · ${pmSel.label.split(' ···· ').first}' : 'Close Out · Covered by Credit',
+                  bTotal > 0 ? 'Pay ${cents(bTotal)} · ${pmSel.label.split(' ···· ').first}' : 'Close Out · Covered by Credit',
                   onTap: () {
-                    final pts = (bSub - bDisc).round();
+                    final pts = (bSub - bDisc) ~/ 100;
                     final spot = (dining?['name'] ?? 'Nara Sushi & Hibachi') as String;
-                    final crBal = (ref.read(pcdProvider).demo['creditBal'] as num?)?.toDouble() ?? 250;
+                    final crBal = _cents(ref.read(pcdProvider).demo['creditBalCents'], 25000);
                     ref.read(pcdProvider.notifier).edit((d) {
                       d['payments'] = [
-                        {'spot': spot, 'total': money(bTotal), 'with': pmSel.label, 'at': DateTime.now().millisecondsSinceEpoch},
+                        {'spot': spot, 'total': cents(bTotal), 'with': pmSel.label, 'at': DateTime.now().millisecondsSinceEpoch},
                         ...((d['payments'] as List?) ?? []),
                       ];
                       final din = d['dining'] as Map?;
@@ -871,16 +924,16 @@ class _WalletState extends ConsumerState<WalletScreen> {
                       }
                       if (d['creditApplied'] == true) {
                         d.remove('creditApplied');
-                        d['creditBal'] = math.max(0, ((crBal - bCredit) * 100).round() / 100);
+                        d['creditBalCents'] = math.max(0, crBal - bCredit);
                       }
                     });
                     setState(() {
                       scan = 'paid';
                       paid = {
                         'Restaurant': spot,
-                        'Total paid': money(bTotal),
+                        'Total paid': cents(bTotal),
                         'Paid with': bTotal > 0 ? pmSel.label : 'Points credit',
-                        if (bCredit > 0) 'Points credit used': money(bCredit),
+                        if (bCredit > 0) 'Points credit used': cents(bCredit),
                         'Points earned': '+$pts pts',
                       };
                     });
@@ -927,7 +980,7 @@ class _WalletState extends ConsumerState<WalletScreen> {
           const SizedBox(height: 18),
           const DotTitle('Paid', size: 26, align: TextAlign.center),
           const SizedBox(height: 6),
-          Tx('Thank you${ref.read(liveProvider).first.isEmpty ? '' : ', ${ref.read(liveProvider).first}'}. Your server has been notified, so you\'re free to go whenever you\'re ready.', size: 14, c: C.mute, h: 1.5, align: TextAlign.center),
+          Tx('Demo only: no card was charged and no one was notified.', size: 14, c: C.mute, h: 1.5, align: TextAlign.center),
           const SizedBox(height: 18),
           Panel(
             pad: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
@@ -972,7 +1025,9 @@ class _CardFront extends ConsumerWidget {
   const _CardFront();
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final name = ref.watch(liveProvider).fullName;
+    final l = ref.watch(liveProvider);
+    final name = l.fullName;
+    final since = DateTime.tryParse('${l.profile?['member_since'] ?? ''}')?.year;
     return Semantics(
     label: 'Member card',
     child: Container(
@@ -1004,7 +1059,7 @@ class _CardFront extends ConsumerWidget {
                   children: [
                     Pic(A.cutLogo, h: 44, fit: BoxFit.contain),
                     const Spacer(),
-                    Tx('Diamond', size: 10, w: w7, ls: 3, c: const Color(0xFFD6D6D3), upper: true),
+                    Tx(l.signedIn ? l.tierName : 'The Cut', size: 10, w: w7, ls: 3, c: const Color(0xFFD6D6D3), upper: true),
                   ],
                 ),
                 SvgPicture.string(
@@ -1021,7 +1076,7 @@ class _CardFront extends ConsumerWidget {
                         children: [
                           Tx(name, size: 15, w: w6, ls: 2, upper: true, max: 1),
                           const SizedBox(height: 2),
-                          Tx('Member since 2026', size: 10, ls: 2, c: C.dim, upper: true),
+                          if (since != null) Tx('Member since $since', size: 10, ls: 2, c: C.dim, upper: true),
                         ],
                       ),
                     ),
@@ -1042,7 +1097,9 @@ class _CardBack extends ConsumerWidget {
   const _CardBack();
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final name = ref.watch(liveProvider).fullName;
+    final l = ref.watch(liveProvider);
+    final name = l.fullName;
+    final id = l.memberId.replaceAllMapped(RegExp(r'(.{4})(?=.)'), (m) => '${m[1]} ');
     return Container(
     width: 350,
     height: 221,
@@ -1056,9 +1113,18 @@ class _CardBack extends ConsumerWidget {
     child: Row(
       children: [
         Container(
-          padding: const EdgeInsets.all(10),
+          width: 160,
+          height: 160,
+          padding: const EdgeInsets.all(12),
+          alignment: Alignment.center,
           decoration: BoxDecoration(color: C.ink, borderRadius: BorderRadius.circular(12)),
-          child: const QrCode(size: 140),
+          child: demoPay
+              ? const QrCode(size: 136)
+              : Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                  Tx('Member ID', size: 10, w: w7, ls: 2, c: C.bg, upper: true),
+                  const SizedBox(height: 8),
+                  Semantics(label: 'Member ID ${l.memberId}', child: Tx(id.isEmpty ? 'Sign in to see it' : id, size: id.isEmpty ? 12 : 17, w: w7, ls: 1.5, c: C.bg, align: TextAlign.center, h: 1.35)),
+                ]),
         ),
         const SizedBox(width: 16),
         Expanded(
@@ -1066,11 +1132,11 @@ class _CardBack extends ConsumerWidget {
             mainAxisAlignment: MainAxisAlignment.center,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Tx('Scan at\nyour table', size: 10, w: w7, ls: 3, c: C.dim, upper: true, h: 1.6),
+              Tx(demoPay ? 'Scan at\nyour table' : 'Show at\nyour table', size: 10, w: w7, ls: 3, c: C.dim, upper: true, h: 1.6),
               const SizedBox(height: 6),
               Tx(name, size: 15, w: w6, h: 1.3, max: 1),
               const SizedBox(height: 6),
-              Tx('Earns points &\napplies 10% off food', size: 12, c: C.mute, h: 1.4),
+              Tx(l.perks.isNotEmpty ? 'Earns points &\n${l.perks.first}' : 'Earns points on\nevery visit', size: 12, c: C.mute, h: 1.4, max: 3),
             ],
           ),
         ),

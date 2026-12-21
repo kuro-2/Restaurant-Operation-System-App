@@ -1,11 +1,15 @@
 // Private Events (PrivateEvents.dc.html): venues with email / call, the latest concepts,
 // the event inquiry form and its confirmation. The Concierge can open the inquiry with a
-// note already filled in.
+// note already filled in. An inquiry goes to the events team through the backend; if that
+// can't be reached, the guest gets a ready-to-send email (or a call) and is told so plainly.
+import 'package:api_contracts/api_contracts.dart' show QsrApiException;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:uuid/uuid.dart';
 
+import '../data.dart' show pcdRpc;
 import '../live.dart';
 import '../state.dart';
 import '../ui.dart';
@@ -39,6 +43,20 @@ const _venues = [
       'Nara Sushi Lounge Events', 'natasha@primeconceptsdetroit.com', '+12484102966'),
 ];
 
+/// The events contact for a venue chip on the inquiry form ('Not sure yet' and Stoli's go to the
+/// West Bloomfield team, who route it).
+_Venue _venueFor(String? chip) {
+  final k = (chip ?? '').toLowerCase();
+  for (final v in _venues) {
+    final first = k.split(' · ').last.split(' ').first;
+    if (k.isNotEmpty && v.alt.toLowerCase().contains(k)) return v;
+    if (k.startsWith('aurora') && v.alt.toLowerCase().contains(first)) return v;
+  }
+  return _venues.firstWhere((v) => v.contact.startsWith('Prime29'));
+}
+
+String _prettyTel(String tel) => tel.replaceFirstMapped(RegExp(r'^\+1(\d{3})(\d{3})(\d{4})$'), (m) => '(${m[1]}) ${m[2]}-${m[3]}');
+
 class PrivateEventsScreen extends ConsumerStatefulWidget {
   const PrivateEventsScreen({super.key, this.note});
   final String? note; // from the Concierge
@@ -50,6 +68,11 @@ class _EventsState extends ConsumerState<PrivateEventsScreen> {
   String scr = 'list';
   String? type, venue, time, reachBy, err;
   Map<String, String> sent = {};
+  bool sending = false;
+
+  /// True when the inquiry reached the events team; false when the guest still has to send the email.
+  bool delivered = false;
+  String key = const Uuid().v4();
   final name = TextEditingController(), email = TextEditingController(), phone = TextEditingController();
   final date = TextEditingController(), guests = TextEditingController(), notes = TextEditingController();
 
@@ -57,7 +80,7 @@ class _EventsState extends ConsumerState<PrivateEventsScreen> {
   void initState() {
     super.initState();
     name.text = ref.read(liveProvider).fullName;
-    email.text = ref.read(liveProvider).profile?['email'] as String? ?? '';
+    email.text = ref.read(liveProvider).profile?['email'] as String? ?? ref.read(liveProvider).email ?? '';
     final nt = widget.note;
     if (nt != null && nt.isNotEmpty) {
       scr = 'inq';
@@ -87,13 +110,27 @@ class _EventsState extends ConsumerState<PrivateEventsScreen> {
     super.dispose();
   }
 
-  void _contact(_Venue v, bool mail) {
+  Future<bool> _canOpen(String url) async {
+    try {
+      return await canLaunchUrl(Uri.parse(url));
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> _contact(_Venue v, bool mail) async {
     final subj = Uri.encodeComponent('Private event inquiry');
     const blue = Color(0xFF0A84FF);
     TextStyle sys(double s, {FontWeight w = FontWeight.w400, Color c = blue}) => TextStyle(fontSize: s, fontWeight: w, color: c);
     final apps = mail
-        ? [('Mail', 'mailto:${v.email}?subject=$subj'), ('Gmail', 'googlegmail://co?to=${v.email}&subject=$subj'), ('Outlook', 'ms-outlook://compose?to=${v.email}&subject=$subj')]
-        : [('Call ${v.tel.replaceFirstMapped(RegExp(r'^\+1(\d{3})(\d{3})(\d{4})$'), (m) => '(${m[1]}) ${m[2]}-${m[3]}')}', 'tel:${v.tel}')];
+        ? [
+            ('Mail', 'mailto:${v.email}?subject=$subj'),
+            // only the mail apps this phone actually has
+            for (final (n, u) in [('Gmail', 'googlegmail://co?to=${v.email}&subject=$subj'), ('Outlook', 'ms-outlook://compose?to=${v.email}&subject=$subj')])
+              if (await _canOpen(u)) (n, u),
+          ]
+        : [('Call ${_prettyTel(v.tel)}', 'tel:${v.tel}')];
+    if (!mounted) return;
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
@@ -115,9 +152,9 @@ class _EventsState extends ConsumerState<PrivateEventsScreen> {
                   ),
                   for (final (i, (label, url)) in apps.indexed)
                     Tap(
-                      onTap: () {
+                      onTap: () async {
                         Navigator.pop(c);
-                        launchUrl(Uri.parse(url));
+                        if (!await _open(url) && mounted) toast(context, mail ? 'No mail app found. Write to ${v.email}.' : 'Call ${_prettyTel(v.tel)}.');
                       },
                       label: label,
                       child: Container(
@@ -192,14 +229,14 @@ class _EventsState extends ConsumerState<PrivateEventsScreen> {
                   Wrap(spacing: 6, runSpacing: 6, children: [for (final t in v.tags) _tag(t)]),
                   const SizedBox(height: 8),
                   Row(children: [
-                    Expanded(child: Pill('Email', h: 40, size: 12, ls: 1, onTap: () => _contact(v, true))),
+                    Expanded(child: Pill('Email', h: 44, size: 12, ls: 1, onTap: () => _contact(v, true))),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Tap(
                         onTap: () => _contact(v, false),
                         label: 'Call',
                         child: Container(
-                          height: 40,
+                          height: 44,
                           alignment: Alignment.center,
                           decoration: BoxDecoration(borderRadius: BorderRadius.circular(999), border: Border.all(color: C.border)),
                           child: Tx('Call', size: 12, w: w6, ls: 1, upper: true),
@@ -337,47 +374,112 @@ class _EventsState extends ConsumerState<PrivateEventsScreen> {
           Field(controller: notes, hint: 'Menu ideas, budget, A/V, décor or anything else we should know', lines: 4),
         ]),
         if (err != null) Tx(err!, size: 13, c: C.red),
-        Pill('Send Inquiry', onTap: () {
-          String? e;
-          if (type == null) {
-            e = 'Choose the occasion.';
-          } else if (venue == null) {
-            e = 'Choose a venue, or Not sure yet.';
-          } else if (name.text.trim().isEmpty) {
-            e = 'Add your name.';
-          } else if (!RegExp(r'^\S+@\S+\.\S+$').hasMatch(email.text.trim())) {
-            e = 'Add a valid email.';
-          }
-          if (e != null) {
-            setState(() => err = e);
-            return;
-          }
-          final rec = {
-            'name': name.text.trim(),
-            'email': email.text.trim(),
-            'phone': phone.text.trim(),
-            'date': date.text,
-            'guests': guests.text.trim(),
-            'notes': notes.text.trim(),
-            'type': type!,
-            'venue': venue!,
-            'time': time ?? '',
-            'reachBy': reachBy ?? 'Email',
-          };
-          ref.read(pcdProvider.notifier).edit((d) => d['inquiries'] = [
-                {...rec, 'at': DateTime.now().millisecondsSinceEpoch},
-                ...((d['inquiries'] as List?) ?? []),
-              ]);
-          setState(() {
-            sent = rec;
-            scr = 'sent';
-            type = venue = time = reachBy = err = null;
-            notes.clear();
-            date.clear();
-            guests.clear();
-          });
-        }),
+        Pill(sending ? 'Sending…' : 'Send Inquiry', onTap: sending ? null : _send),
       ]);
+
+  Future<bool> _open(String url) async {
+    try {
+      return await launchUrl(Uri.parse(url));
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// The inquiry, written out for the events team's inbox.
+  String _body(Map<String, String> r) => [
+        'Occasion: ${r['type']}',
+        'Venue: ${r['venue']}',
+        'Date: ${_fmtDate(r['date'] ?? '')}${(r['time'] ?? '').isNotEmpty ? ' · ${r['time']}' : ''}',
+        'Guests: ${(r['guests'] ?? '').isEmpty ? 'To be confirmed' : r['guests']}',
+        'Name: ${r['name']}',
+        'Email: ${r['email']}',
+        if ((r['phone'] ?? '').isNotEmpty) 'Phone: ${r['phone']}',
+        'Best way to reach me: ${r['reachBy']}',
+        if ((r['notes'] ?? '').isNotEmpty) '\n${r['notes']}',
+      ].join('\n');
+
+  String _mailto(Map<String, String> r) {
+    final v = _venueFor(r['venue']);
+    return 'mailto:${v.email}?subject=${Uri.encodeComponent('Private event inquiry · ${r['type']} · ${r['venue']}')}&body=${Uri.encodeComponent(_body(r))}';
+  }
+
+  Future<void> _send() async {
+    String? e;
+    if (type == null) {
+      e = 'Choose the occasion.';
+    } else if (venue == null) {
+      e = 'Choose a venue, or Not sure yet.';
+    } else if (name.text.trim().isEmpty) {
+      e = 'Add your name.';
+    } else if (!RegExp(r'^\S+@\S+\.\S+$').hasMatch(email.text.trim())) {
+      e = 'Add a valid email.';
+    } else if ((reachBy == 'Phone' || reachBy == 'Text') && phone.text.trim().length < 7) {
+      e = 'Add a phone number so we can ${reachBy == 'Text' ? 'text' : 'call'} you.';
+    }
+    if (e != null) {
+      setState(() => err = e);
+      return;
+    }
+    final rec = {
+      'name': name.text.trim(),
+      'email': email.text.trim(),
+      'phone': phone.text.trim(),
+      'date': date.text,
+      'guests': guests.text.trim(),
+      'notes': notes.text.trim(),
+      'type': type!,
+      'venue': venue!,
+      'time': time ?? '',
+      'reachBy': reachBy ?? 'Email',
+    };
+    setState(() {
+      sending = true;
+      err = null;
+    });
+    var ok = false;
+    String? reference;
+    try {
+      final out = await pcdRpc('submit_event_inquiry', {
+        'p': {
+          'brand_id': pcdBrandId,
+          'occasion': rec['type'],
+          'venue': rec['venue'],
+          'date': rec['date'],
+          'guests': rec['guests'],
+          'time_of_day': rec['time'],
+          'name': rec['name'],
+          'email': rec['email'],
+          'phone': rec['phone'],
+          'reach_by': rec['reachBy'],
+          'notes': rec['notes'],
+          'idempotency_key': key,
+        },
+      });
+      ok = true;
+      if (out is Map && out['reference'] != null) reference = '${out['reference']}';
+    } catch (x) {
+      // not reachable (or not set up yet): the guest sends it by email instead, and we say so
+      debugPrint('Event inquiry not sent online: ${QsrApiException.from(x).friendly}');
+    }
+    if (!mounted) return;
+    ref.read(pcdProvider.notifier).edit((d) => d['inquiries'] = [
+          {...rec, 'at': DateTime.now().millisecondsSinceEpoch, 'sent': ok},
+          ...((d['inquiries'] as List?) ?? []),
+        ]);
+    setState(() {
+      sending = false;
+      delivered = ok;
+      sent = {...rec, 'reference': ?reference};
+      scr = 'sent';
+      if (ok) {
+        key = const Uuid().v4();
+        type = venue = time = reachBy = err = null;
+        notes.clear();
+        date.clear();
+        guests.clear();
+      }
+    });
+  }
 
   String _fmtDate(String d) {
     if (d.isEmpty) return 'Flexible';
@@ -399,18 +501,47 @@ class _EventsState extends ConsumerState<PrivateEventsScreen> {
     return Padding(
       padding: EdgeInsets.fromLTRB(24, topPad(context), 24, 24),
       child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        const Kicker('Inquiry Received'),
+        Kicker(delivered ? 'Inquiry Received' : 'Almost There'),
         const SizedBox(height: 8),
-        DotTitle('Thank you, ${(sent['name'] ?? '').split(' ').first}', size: 28, h: 1.2),
+        DotTitle(delivered ? 'Thank you, ${(sent['name'] ?? '').split(' ').first}' : 'Your email is ready to send', size: 28, h: 1.2),
         const SizedBox(height: 8),
-        Tx('Our events team will reach out by ${reach == 'Email' ? 'email' : reach == 'Text' ? 'text' : 'phone'} to start planning.', size: 14, c: C.mute, h: 1.5),
+        Semantics(
+          liveRegion: true,
+          child: Tx(
+            delivered
+                ? 'Our events team will reach out by ${reach == 'Email' ? 'email' : reach == 'Text' ? 'text' : 'phone'} to start planning.'
+                : 'We couldn\'t send it from the app just now. Tap below to email ${_venueFor(sent['venue']).contact} with your details filled in, or give them a call.',
+            size: 14,
+            c: C.mute,
+            h: 1.5,
+          ),
+        ),
         const SizedBox(height: 18),
         Panel(
           pad: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
           child: Column(children: [for (final (i, (k, v)) in rows.indexed) KV(k, v, kColor: C.dim, pad: 10, last: i == rows.length - 1)]),
         ),
+        if (delivered && sent['reference'] != null) ...[
+          const SizedBox(height: 10),
+          Tx('Reference ${sent['reference']}', size: 12, c: C.dim),
+        ],
         const SizedBox(height: 18),
-        Pill('Back to Private Events', onTap: () => setState(() => scr = 'list')),
+        if (!delivered) ...[
+          Pill('Email the Events Team', onTap: () async {
+            if (!await _open(_mailto(sent)) && mounted) toast(this.context, 'No mail app found. Write to ${_venueFor(sent['venue']).email}.');
+          }),
+          const SizedBox(height: 10),
+          Pill('Call ${_prettyTel(_venueFor(sent['venue']).tel)}', outline: true, onTap: () => _open('tel:${_venueFor(sent['venue']).tel}')),
+          const SizedBox(height: 10),
+          Center(
+            child: Tap(
+              onTap: () => setState(() => scr = 'inq'),
+              label: 'Edit inquiry',
+              child: SizedBox(height: 44, child: Center(child: Tx('Edit inquiry', size: 13, c: C.mute, deco: TextDecoration.underline))),
+            ),
+          ),
+        ] else
+          Pill('Back to Private Events', onTap: () => setState(() => scr = 'list')),
       ]),
     );
   }

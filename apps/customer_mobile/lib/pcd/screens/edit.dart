@@ -1,5 +1,6 @@
 // The Prime Edit (PrimeEdit.dc.html): the monthly magazine with weekly specials,
 // stories by category, the newsletter sign-up and the careers application.
+import 'package:api_contracts/api_contracts.dart' show QsrApiException;
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -75,7 +76,25 @@ class EditScreen extends StatefulWidget {
 
 class _EditState extends State<EditScreen> {
   String cat = 'All';
-  bool subbed = false;
+  bool subbed = false, subbing = false;
+
+  /// Signs the member up for marketing email (a consent record on the account).
+  Future<void> _subscribe() async {
+    if (api.currentUser == null) {
+      toast(context, 'Sign in to The Cut and we\'ll send the Edit to your inbox.');
+      context.go('/cut');
+      return;
+    }
+    setState(() => subbing = true);
+    try {
+      await api.recordConsent('EMAIL_MARKETING', true);
+      if (mounted) setState(() => subbed = true);
+    } catch (e) {
+      if (mounted) toast(context, QsrApiException.from(e).friendly);
+    } finally {
+      if (mounted) setState(() => subbing = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -111,7 +130,7 @@ class _EditState extends State<EditScreen> {
               const SizedBox(height: 10),
               Text.rich(TextSpan(children: [
                 TextSpan(text: '● ', style: ts(10, w: w7, c: C.red)),
-                TextSpan(text: 'DECEMBER 2026 · BY PRIME CONCEPTS DETROIT', style: ts(10, w: w7, ls: 2)),
+                TextSpan(text: '${_month().toUpperCase()} · BY PRIME CONCEPTS DETROIT', style: ts(10, w: w7, ls: 2)),
               ])),
             ]),
           ),
@@ -180,7 +199,7 @@ class _EditState extends State<EditScreen> {
             const SizedBox(height: 10),
             Tx('Openings, events and first looks across Prime Concepts Detroit, once a month.', size: 13, c: C.mute, h: 1.5),
             const SizedBox(height: 10),
-            Pill(subbed ? 'Subscribed ✓' : 'Subscribe', h: 44, size: 12, w: w7, ls: 1, expand: false, onTap: () => setState(() => subbed = true)),
+            Pill(subbed ? 'Subscribed ✓' : (subbing ? 'Subscribing…' : 'Subscribe'), h: 44, size: 12, w: w7, ls: 1, expand: false, onTap: subbed || subbing ? null : _subscribe),
           ]),
         ),
       ]),
@@ -247,6 +266,27 @@ class _ApplyPage extends StatefulWidget {
 
 class _ApplyPageState extends State<_ApplyPage> {
   String? role, spot, err, doneName;
+  bool sentByEmail = false;
+
+  /// The careers inbox, when the restaurant has set one (brand config `careers_email`).
+  String get _careers => brandStore.config.text('careers_email', '');
+
+  Future<void> _submit() async {
+    var ok = false;
+    if (_careers.isNotEmpty) {
+      final body = 'Position: $role\nRestaurant: $spot\nName: ${name.text.trim()}\nEmail: ${email.text.trim()}\nPhone: ${phone.text.trim()}';
+      try {
+        ok = await launchUrl(Uri.parse('mailto:$_careers?subject=${Uri.encodeComponent('Application · $role · $spot')}&body=${Uri.encodeComponent(body)}'));
+      } catch (_) {}
+    }
+    if (mounted) {
+      setState(() {
+        sentByEmail = ok;
+        doneName = name.text.trim();
+      });
+    }
+  }
+
   final name = TextEditingController(), email = TextEditingController(), phone = TextEditingController();
 
   @override
@@ -283,16 +323,7 @@ class _ApplyPageState extends State<_ApplyPage> {
             Field(controller: name, hint: 'Full name', h: 46, autofill: const [AutofillHints.name]),
             Field(controller: email, hint: 'Email', h: 46, keyboard: TextInputType.emailAddress, autofill: const [AutofillHints.email]),
             Field(controller: phone, hint: 'Phone', h: 46, keyboard: TextInputType.phone, autofill: const [AutofillHints.telephoneNumber]),
-            Tap(
-              onTap: () => toast(context, 'Résumé upload opens your files on a phone.'),
-              child: Panel(
-                dashed: true,
-                border: C.faint,
-                r: 12,
-                pad: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
-                child: Tx('＋ Attach your résumé (optional)', size: 14, c: C.mute),
-              ),
-            ),
+            if (_careers.isNotEmpty) Tx('Your email opens with these details. Attach your résumé there if you like.', size: 12, c: C.dim, h: 1.45),
             if (err != null) Tx(err!, size: 13, c: C.red),
             Pill('Submit Application', onTap: () {
               String? e;
@@ -305,15 +336,20 @@ class _ApplyPageState extends State<_ApplyPage> {
               } else if (!RegExp(r'^\S+@\S+\.\S+$').hasMatch(email.text.trim())) {
                 e = 'Add a valid email.';
               }
-              setState(() {
-                err = e;
-                if (e == null) doneName = name.text.trim();
-              });
+              setState(() => err = e);
+              if (e == null) _submit();
             }),
           ] else ...[
             const SizedBox(height: 14),
-            DotTitle('Thank you, ${doneName!.split(' ').first}', size: 26),
-            Tx('Your application for $role at ${spot == 'Any' ? 'any PCD restaurant' : spot} is in. Our team will reach out if it\'s a fit.', size: 14, c: C.mute, h: 1.5),
+            DotTitle(sentByEmail ? 'Thank you, ${doneName!.split(' ').first}' : 'Thanks, ${doneName!.split(' ').first}', size: 26),
+            Tx(
+              sentByEmail
+                  ? 'Your application for $role at ${spot == 'Any' ? 'any PCD restaurant' : spot} is ready in your email. Send it and our team will reach out if it\'s a fit.'
+                  : 'Applications can\'t be sent from the app yet. Please stop by ${spot == 'Any' || spot == null ? 'any of our restaurants' : spot} or give them a call, and mention you\'re applying for $role.',
+              size: 14,
+              c: C.mute,
+              h: 1.5,
+            ),
             Pill('Back to The Edit', onTap: () => Navigator.pop(context)),
           ],
         ]),

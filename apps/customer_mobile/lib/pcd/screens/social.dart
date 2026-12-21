@@ -1,13 +1,16 @@
 // The Cut. Socials RSVP (SocialRSVP.dc.html): event details, the registration form and
-// the "You're on the list" confirmation.
+// the "You're on the list" confirmation. An RSVP is a real booking at the venue (OpenTable has
+// the guest list; a ticket or cover goes through Toast first, like any covered table).
+import 'package:api_contracts/api_contracts.dart' show Json, QsrApiException;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:uuid/uuid.dart';
 
+import '../data.dart';
 import '../live.dart';
-import '../state.dart';
 import '../ui.dart';
-import 'reserve.dart' show calendarSheet;
+import 'reserve.dart' show bookTable, bookingProblem, calendarSheet;
 
 class SocialRsvpScreen extends ConsumerStatefulWidget {
   const SocialRsvpScreen({super.key});
@@ -17,7 +20,87 @@ class SocialRsvpScreen extends ConsumerStatefulWidget {
 
 class _SocialState extends ConsumerState<SocialRsvpScreen> {
   int step = 0;
-  bool guest = true, release = true;
+  bool guest = true, release = false, busy = false;
+  String? err;
+  String key = const Uuid().v4();
+  final phone = TextEditingController(), guestName = TextEditingController(), guestContact = TextEditingController(), notes = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    phone.text = '${ref.read(liveProvider).profile?['phone'] ?? ''}';
+  }
+
+  @override
+  void dispose() {
+    for (final c in [phone, guestName, guestContact, notes]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  Json? get _mine => ref.read(liveProvider).upcomingReservations.where(cutSocials.owns).firstOrNull;
+
+  String? get _storeId => venues().where((v) => v.name == cutSocials.storeName).firstOrNull?.storeId ?? cutSocials.fallbackStoreId;
+
+  Future<void> _rsvp() async {
+    if (busy) return;
+    String? e;
+    if (!release) e = 'Please agree to release your spot if you can\'t make it.';
+    if (guest && guestName.text.trim().length < 2) e = 'Add your guest\'s name for the list.';
+    if (e != null) return setState(() => err = e);
+    setState(() {
+      busy = true;
+      err = null;
+    });
+    try {
+      final extra = [
+        if (guest) 'Guest: ${guestName.text.trim()}${guestContact.text.trim().isEmpty ? '' : ' (${guestContact.text.trim()})'}.',
+        notes.text.trim(),
+      ].where((x) => x.isNotEmpty).join(' ');
+      final out = await bookTable(
+        context,
+        ref,
+        {
+          'store_id': _storeId,
+          'start_at': cutSocials.startAt,
+          'party_size': guest ? 2 : 1,
+          'occasion': cutSocials.title,
+          if (phone.text.trim().isNotEmpty) 'phone': phone.text.trim(),
+          if (extra.isNotEmpty) 'special_request': extra,
+          'idempotency_key': key,
+        },
+        title: '${cutSocials.title} · ${cutSocials.whenLine}',
+      );
+      if (!mounted) return;
+      if (out.state != BookingState.payment) key = const Uuid().v4();
+      setState(() {
+        if (out.ok) {
+          step = 2;
+        } else {
+          err = bookingProblem(out);
+        }
+      });
+    } catch (x) {
+      if (mounted) setState(() => err = QsrApiException.from(x).friendly);
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> _release(Json r) async {
+    setState(() => busy = true);
+    try {
+      await ref.read(liveProvider.notifier).cancelReservation('${r['id']}');
+      if (!mounted) return;
+      toast(context, 'Your spot is released. Thank you for letting us know.');
+      setState(() => step = 0);
+    } catch (x) {
+      if (mounted) toast(context, QsrApiException.from(x).friendly);
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
 
   void _leave() => context.canPop() ? context.pop() : context.go('/reserve?view=events');
 
@@ -28,11 +111,12 @@ class _SocialState extends ConsumerState<SocialRsvpScreen> {
     final l = ref.watch(liveProvider);
     final who = l.signedIn ? '${l.fullName} · ${l.tierName}' : (l.fullName.isEmpty ? 'Guest' : l.fullName);
     final first = l.first.isEmpty ? 'there' : l.first;
+    final mine = l.upcomingReservations.where(cutSocials.owns).firstOrNull;
     return Scaffold(
       backgroundColor: C.bg,
       body: AnimatedSwitcher(
         duration: const Duration(milliseconds: 240),
-        child: step == 2 ? _done(context, first, key: const ValueKey('d')) : _form(context, who, key: const ValueKey('f')),
+        child: step == 2 || (mine != null && step == 0) ? _done(context, first, mine, key: const ValueKey('d')) : _form(context, who, key: const ValueKey('f')),
       ),
     );
   }
@@ -72,7 +156,7 @@ class _SocialState extends ConsumerState<SocialRsvpScreen> {
               info(Ic.calendar, 'When', 'Friday, January 15 · 8:00 PM–Midnight'),
               info(Ic.pin, 'Where', 'II, the second floor at Sexy Steak\n1942 Grand River Ave, Detroit, MI 48226'),
               info(Ic.tie, 'Dress code', 'Cocktail attire · all black encouraged'),
-              info(Ic.clock, 'RSVP closes', 'Friday, January 8 at 5:00 PM · 24 spots left', last: true),
+              info(Ic.clock, 'RSVP closes', 'Friday, January 8 at 5:00 PM', last: true),
             ]),
           ),
           const SizedBox(height: 10),
@@ -93,7 +177,7 @@ class _SocialState extends ConsumerState<SocialRsvpScreen> {
             ),
           ),
           const SizedBox(height: 14),
-          _label('Mobile for event updates', const Field(hint: '(000) 000-0000', h: 46, keyboard: TextInputType.phone, autofill: [AutofillHints.telephoneNumber])),
+          _label('Mobile for event updates', Field(controller: phone, hint: '(000) 000-0000', h: 46, keyboard: TextInputType.phone, autofill: const [AutofillHints.telephoneNumber])),
           const SizedBox(height: 14),
           Tx('Bringing a guest?', size: 12, c: C.dim),
           const SizedBox(height: 6),
@@ -131,15 +215,15 @@ class _SocialState extends ConsumerState<SocialRsvpScreen> {
                 ? Padding(
                     padding: const EdgeInsets.only(top: 14),
                     child: Column(children: [
-                      _label('Guest\'s full name', const Field(hint: 'As it should appear on the guest list', h: 46)),
+                      _label('Guest\'s full name', Field(controller: guestName, hint: 'As it should appear on the guest list', h: 46)),
                       const SizedBox(height: 14),
-                      _label('Guest\'s phone or email', const Field(hint: 'We\'ll send their personal invite', h: 46)),
+                      _label('Guest\'s phone or email', Field(controller: guestContact, hint: 'So the door team can reach them', h: 46)),
                     ]),
                   )
                 : const SizedBox(width: double.infinity),
           ),
           const SizedBox(height: 14),
-          _label('Anything we should know?', const Field(hint: 'Allergies, a celebration, seating', h: 46)),
+          _label('Anything we should know?', Field(controller: notes, hint: 'Allergies, a celebration, seating', h: 46)),
           const SizedBox(height: 14),
           Semantics(
             checked: release,
@@ -160,16 +244,25 @@ class _SocialState extends ConsumerState<SocialRsvpScreen> {
             ),
           ),
           const SizedBox(height: 14),
-          Pill('Confirm RSVP', h: 52, size: 13, w: w7, onTap: () {
-            ref.read(pcdProvider.notifier).edit((d) => d['rsvp'] = {'guest': guest});
-            setState(() => step = 2);
-          }),
+          if (err != null) Padding(padding: const EdgeInsets.only(bottom: 12), child: Semantics(liveRegion: true, child: Tx(err!, size: 13, c: C.red, h: 1.45))),
+          if (!ref.watch(liveProvider).signedIn) ...[
+            Tx('Members only. Sign in to The Cut to RSVP.', size: 13, c: C.soft),
+            const SizedBox(height: 10),
+            Pill('Sign In to RSVP', h: 52, size: 13, w: w7, onTap: () => context.go('/cut')),
+          ] else if (DateTime.now().toUtc().isAfter(cutSocials.closesAt))
+            Pill('RSVP Closed', h: 52, size: 13, w: w7)
+          else
+            Pill(busy ? 'Saving your spot…' : 'Confirm RSVP', h: 52, size: 13, w: w7, onTap: busy ? null : _rsvp),
         ]),
       ),
     ]);
   }
 
-  Widget _done(BuildContext context, String first, {Key? key}) => Padding(
+  Widget _done(BuildContext context, String first, Json? mine, {Key? key}) {
+    final r = mine ?? _mine;
+    final requested = r != null && r['status'] == 'REQUESTED';
+    final plusOne = r == null ? guest : asPartySize(r) > 1;
+    return Padding(
         key: key,
         padding: EdgeInsets.fromLTRB(20, topPad(context) + 34, 20, 30),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -181,7 +274,7 @@ class _SocialState extends ConsumerState<SocialRsvpScreen> {
             child: const Ic(Ic.check, size: 30, stroke: 2.2),
           ),
           const SizedBox(height: 18),
-          const DotTitle('You\'re on the list', size: 30, h: 1.15),
+          DotTitle(requested ? 'Request sent' : 'You\'re on the list', size: 30, h: 1.15),
           const SizedBox(height: 4),
           Tx('The Cut. Socials · Vol. 01', size: 14, c: C.mute),
           const SizedBox(height: 18),
@@ -191,23 +284,39 @@ class _SocialState extends ConsumerState<SocialRsvpScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
               decoration: BoxDecoration(borderRadius: BorderRadius.circular(16), border: Border.all(color: C.border)),
               child: Column(children: [
-                KV('When', 'Fri, Jan 15 · 8:00 PM', kColor: C.dim, size: 13, pad: 10),
+                KV('When', cutSocials.whenLine, kColor: C.dim, size: 13, pad: 10),
                 KV('Where', 'II at Sexy Steak', kColor: C.dim, size: 13, pad: 10),
-                KV('Party', guest ? '$first + 1 guest' : first, kColor: C.dim, size: 13, pad: 10, last: true),
+                KV('Party', plusOne ? '$first + 1 guest' : first, kColor: C.dim, size: 13, pad: 10, last: r?['confirmation'] == null),
+                if (r?['confirmation'] != null) KV('Confirmation', '${r!['confirmation']}', kColor: C.dim, size: 13, pad: 10, last: true),
               ]),
             ),
           ]),
           const SizedBox(height: 18),
-          Tx(guest ? 'Give your name at the door. Your guest’s invite is on its way; they check in with you.' : 'Give your name at the door.', size: 13, c: C.mute, h: 1.5),
+          Tx(
+            requested
+                ? 'The Sexy Steak team is confirming the list. It shows as Going in Reserve once they do.'
+                : (plusOne ? 'Give your name at the door. Your guest checks in with you.' : 'Give your name at the door.'),
+            size: 13,
+            c: C.mute,
+            h: 1.5,
+          ),
           const SizedBox(height: 18),
           Tap(
-            onTap: () => calendarSheet(context, 'The Cut. Socials · Vol. 01', 'Fri, Jan 15 · 8:00 PM', 'Sexy Steak, 1942 Grand River Ave, Detroit, MI 48226'),
-            child: Tx('Add to calendar', size: 13, w: w6, deco: TextDecoration.underline),
+            onTap: () => calendarSheet(context, cutSocials.title, cutSocials.whenLine, cutSocials.where, start: DateTime.parse(cutSocials.startAt).toLocal(), uid: r?['id'] as String?),
+            child: SizedBox(height: 44, child: Align(alignment: Alignment.centerLeft, child: Tx('Add to calendar', size: 13, w: w6, deco: TextDecoration.underline))),
           ),
           const Spacer(),
           Pill('Done', h: 52, size: 13, w: w7, onTap: _leave),
           const SizedBox(height: 18),
-          Center(child: Tap(onTap: () => setState(() => step = 0), child: SizedBox(height: 44, child: Center(child: Tx('Change RSVP', size: 13, c: C.mute, deco: TextDecoration.underline))))),
+          if (r != null && canCancelReservation(r))
+            Center(
+              child: Tap(
+                onTap: busy ? null : () => _release(r),
+                label: 'Release my spot',
+                child: SizedBox(height: 44, child: Center(child: Tx(busy ? 'Releasing…' : 'Release my spot', size: 13, c: C.mute, deco: TextDecoration.underline))),
+              ),
+            ),
         ]),
       );
+  }
 }

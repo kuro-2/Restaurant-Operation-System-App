@@ -591,8 +591,13 @@ class Field extends StatelessWidget {
 }
 
 /// Bottom sheet in the design's style (dark, rounded top, grabber).
-Future<T?> pcdSheet<T>(BuildContext context, Widget Function(BuildContext) builder) => showModalBottomSheet<T>(
+/// [root] puts it above the bottom navigation (so a tab change can't close it mid-task);
+/// [dismissible] false keeps it open until one of its own buttons closes it (payments).
+Future<T?> pcdSheet<T>(BuildContext context, Widget Function(BuildContext) builder, {bool root = false, bool dismissible = true}) => showModalBottomSheet<T>(
       context: context,
+      useRootNavigator: root,
+      isDismissible: dismissible,
+      enableDrag: dismissible,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       barrierColor: const Color(0x9E000000),

@@ -1,5 +1,8 @@
 // Member profile (Family.dc.html): membership, family on the membership, the 16-detail
 // member profile, nutrition on menus, dietary needs, invitations and account links.
+// Dietary needs, allergies and the birthday are saved to the account (update_my_profile), so
+// menus, the kitchen and OpenTable see them; the other details stay on this phone for now.
+import 'package:api_contracts/api_contracts.dart' show QsrApiException;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -12,8 +15,73 @@ import '../ui.dart';
 
 const diets = ['Gluten Free', 'Celiac', 'Diabetic · Show Carbs', 'Nut Allergy', 'Shellfish Allergy', 'Vegetarian'];
 
+/// What each dietary chip saves on the account (the allergen words the menus use).
+const dietCodes = {
+  'Gluten Free': ['gluten'],
+  'Celiac': ['gluten', 'celiac'],
+  'Diabetic · Show Carbs': ['diabetic'],
+  'Nut Allergy': ['peanut', 'tree nut'],
+  'Shellfish Allergy': ['shellfish'],
+  'Vegetarian': ['vegetarian'],
+};
+
+/// The chips that are on for a saved allergen list.
+List<String> dietsFrom(List codes) {
+  final have = {for (final c in codes) '$c'.toLowerCase()};
+  return [
+    for (final d in diets)
+      if (dietCodes[d]!.every(have.contains) && (d != 'Gluten Free' || !have.contains('celiac'))) d,
+  ];
+}
+
+/// The allergen list for a set of chips (keeps any other words already on the account).
+List<String> codesFor(List<String> on, List existing) {
+  final known = {for (final v in dietCodes.values) ...v};
+  return {
+    for (final c in existing)
+      if (!known.contains('$c'.toLowerCase())) '$c',
+    for (final d in on) ...dietCodes[d]!,
+  }.toList();
+}
+
+/// Reads a birthday typed as 3/14/1990, 1990-03-14 or March 14, 1990. Null when it has no year
+/// or is not a real date.
+DateTime? parseBirthday(String s) {
+  final t = s.trim();
+  final iso = DateTime.tryParse(t);
+  if (iso != null) return iso;
+  const months = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+  int? y, m, d;
+  final num = RegExp(r'^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$').firstMatch(t);
+  final word = RegExp(r'^([A-Za-z]+)\.?\s+(\d{1,2}),?\s+(\d{4})$').firstMatch(t);
+  if (num != null) {
+    m = int.parse(num[1]!);
+    d = int.parse(num[2]!);
+    y = int.parse(num[3]!);
+  } else if (word != null && word[1]!.length >= 3) {
+    final i = months.indexOf(word[1]!.substring(0, 3).toLowerCase());
+    if (i >= 0) {
+      m = i + 1;
+      d = int.parse(word[2]!);
+      y = int.parse(word[3]!);
+    }
+  }
+  if (y == null || m == null || d == null || m < 1 || m > 12 || d < 1) return null;
+  final out = DateTime(y, m, d);
+  return out.month == m && out.day == d ? out : null;
+}
+
+String _ymd(DateTime d) => '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+String _prettyDay(String ymd) {
+  final d = DateTime.tryParse(ymd);
+  if (d == null) return ymd;
+  const m = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  return '${m[d.month - 1]} ${d.day}';
+}
+
 const profileGroups = [
-  ('About You', [('name', 'Preferred name & pronunciation', 'How we should greet you'), ('bday', 'Birthday', 'Month and day'), ('work', 'Work', 'Company, title, industry')]),
+  ('About You', [('name', 'Preferred name & pronunciation', 'How we should greet you'), ('bday', 'Birthday', 'Month, day and year, e.g. 3/14/1990'), ('work', 'Work', 'Company, title, industry')]),
   ('At the Table', [
     ('allergy', 'Allergies & dietary needs', 'Shared with the kitchen'),
     ('steak', 'Steak', 'Cut, temperature, sauce, sides'),
@@ -41,7 +109,8 @@ class _FamilyState extends ConsumerState<FamilyScreen> {
   bool famForm = false, tierOpen = false;
   String rel = 'Spouse';
   List<String> famDiet = [];
-  String? editKey;
+  String? editKey, saveErr;
+  bool saving = false;
   final famName = TextEditingController(), famBday = TextEditingController(), editCtl = TextEditingController();
 
   @override
@@ -58,6 +127,47 @@ class _FamilyState extends ConsumerState<FamilyScreen> {
         d['profile'] = p;
       });
 
+  /// Saves to the account; shows a plain message if it doesn't go through. Returns true when saved.
+  Future<bool> _save(Map<String, dynamic> patch) async {
+    setState(() {
+      saving = true;
+      saveErr = null;
+    });
+    try {
+      await ref.read(liveProvider.notifier).updateProfile(patch);
+      return true;
+    } catch (e) {
+      if (mounted) setState(() => saveErr = QsrApiException.from(e).friendly);
+      return false;
+    } finally {
+      if (mounted) setState(() => saving = false);
+    }
+  }
+
+  Future<void> _toggleDiet(String d) async {
+    final l = ref.read(liveProvider);
+    if (!l.signedIn) {
+      return _prof((p) {
+        final cur = ((p['diet'] as List?) ?? []).cast<String>().toList();
+        cur.contains(d) ? cur.remove(d) : cur.add(d);
+        cur.isEmpty ? p.remove('diet') : p['diet'] = cur;
+      });
+    }
+    final existing = (l.profile?['allergens'] as List?) ?? const [];
+    final on = dietsFrom(existing);
+    on.contains(d) ? on.remove(d) : on.add(d);
+    await _save({'allergens': codesFor(on, existing)});
+  }
+
+  void _signOut() {
+    final pcd = ref.read(pcdProvider.notifier);
+    pcd.signOut();
+    pcd.resetDemo(); // this phone's saved details, family and demo history go with the account
+    pcd.saveChats([]);
+    ref.read(liveProvider.notifier).signOut();
+    context.go('/home');
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = ref.watch(pcdProvider);
@@ -65,14 +175,19 @@ class _FamilyState extends ConsumerState<FamilyScreen> {
     final cfg = brandStore.config;
     final me = l.fullName.isEmpty ? 'Guest' : l.fullName;
     final since = DateTime.tryParse('${l.profile?['member_since'] ?? ''}');
-    final prof = s.profile;
+    final prof = {
+      ...s.profile,
+      // the account's copy wins for what's saved there
+      if (l.signedIn && '${l.profile?['dietary_notes'] ?? ''}'.isNotEmpty) 'allergy': '${l.profile!['dietary_notes']}',
+      if (l.signedIn && l.profile?['birthday'] != null) 'bday': _prettyDay('${l.profile!['birthday']}'),
+    };
     final nutPick = (prof['nutrition'] as String?) ?? 'Hide';
-    final myDiet = ((prof['diet'] as List?) ?? []).cast<String>();
+    final myDiet = l.signedIn ? dietsFrom((l.profile?['allergens'] as List?) ?? const []) : ((prof['diet'] as List?) ?? []).cast<String>();
     final total = profileGroups.fold(0, (n, g) => n + g.$2.length);
     final filled = profileGroups.fold(0, (n, g) => n + g.$2.where((r) => (prof[r.$1] ?? '') != '').length);
 
     Widget dietChips(List<String> on, ValueChanged<String> pick) => Wrap(spacing: 6, runSpacing: 6, children: [
-          for (final d in diets) Semantics(selected: on.contains(d), child: Chip2(d, on: on.contains(d), h: 34, size: 12, pad: 12, onTap: () => pick(d))),
+          for (final d in diets) Semantics(selected: on.contains(d), child: Chip2(d, on: on.contains(d), h: 44, size: 12, pad: 12, onTap: () => pick(d))),
         ]);
     Widget smallBtn(String label, VoidCallback onTap, {bool solid = false}) => Expanded(child: Pill(label, h: 42, size: 12, w: solid ? w7 : w6, ls: 1, outline: !solid, onTap: onTap));
 
@@ -177,7 +292,14 @@ class _FamilyState extends ConsumerState<FamilyScreen> {
           const SizedBox(height: 12),
           Tx('Member Profile', size: 20, w: w7),
           const SizedBox(height: 8),
-          Tx('Share what you like. Our teams use it to have your table, drink and welcome ready before you arrive.', size: 13, c: C.mute, h: 1.5),
+          Tx(
+            l.signedIn
+                ? 'Share what you like. Allergies, dietary needs and your birthday are saved to your account for our kitchens. Everything else stays on this phone for now.'
+                : 'Share what you like. Sign in to The Cut to save allergies and your birthday to your account; for now this stays on this phone.',
+            size: 13,
+            c: C.mute,
+            h: 1.5,
+          ),
           const SizedBox(height: 12),
           Row(children: [
             Expanded(child: Tx('$filled of $total details added', size: 12, w: w6)),
@@ -227,13 +349,17 @@ class _FamilyState extends ConsumerState<FamilyScreen> {
           const SizedBox(height: 14),
           Tx('Dietary needs', size: 13, w: w6),
           const SizedBox(height: 8),
-          dietChips(myDiet, (d) => _prof((p) {
-                final cur = ((p['diet'] as List?) ?? []).cast<String>().toList();
-                cur.contains(d) ? cur.remove(d) : cur.add(d);
-                cur.isEmpty ? p.remove('diet') : p['diet'] = cur;
-              })),
+          dietChips(myDiet, (d) => saving ? null : _toggleDiet(d)),
           const SizedBox(height: 8),
-          Tx('Shared with the kitchen and your server. Each family member can have their own.', size: 12, c: C.dim, h: 1.45),
+          if (saveErr != null && editKey == null) Semantics(liveRegion: true, child: Tx(saveErr!, size: 12, c: C.red, h: 1.45)),
+          Tx(
+            l.signedIn
+                ? 'Saved to your account: menus flag dishes to avoid, and your bookings tell the restaurant.'
+                : 'Kept on this phone. Sign in to share them with the kitchen.',
+            size: 12,
+            c: C.dim,
+            h: 1.45,
+          ),
         ]),
       ),
       Panel(
@@ -291,22 +417,20 @@ class _FamilyState extends ConsumerState<FamilyScreen> {
                     padding: const EdgeInsets.fromLTRB(0, 12, 0, 14),
                     decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: C.line))),
                     child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                      Tx('Diamond memberships are changed by phone, so our member team can walk you through it personally. Gold members can switch right here in the app.', size: 13, c: C.soft, h: 1.5),
+                      Tx('Memberships are changed with our member team, so they can walk you through it personally.', size: 13, c: C.soft, h: 1.5),
                       const SizedBox(height: 10),
                       Row(children: [
-                        Expanded(child: Pill('Call Us', h: 40, size: 12, w: w7, ls: 1, onTap: () => toast(context, 'Calling the member team…'))),
-                        const SizedBox(width: 8),
-                        Expanded(child: Pill('Concierge', h: 40, size: 12, w: w6, ls: 1, outline: true, onTap: () => context.push('/concierge'))),
+                        if (cfg.text('member_phone', '').isNotEmpty) ...[
+                          Expanded(child: Pill('Call Us', h: 44, size: 12, w: w7, ls: 1, onTap: () => launchTel(cfg.text('member_phone', '')))),
+                          const SizedBox(width: 8),
+                        ],
+                        Expanded(child: Pill('Ask the Concierge', h: 44, size: 12, w: w6, ls: 1, outline: true, onTap: () => context.push('/concierge'))),
                       ]),
                     ]),
                   ),
           ),
           Tap(
-            onTap: () {
-              ref.read(pcdProvider.notifier).signOut();
-              ref.read(liveProvider.notifier).signOut();
-              context.go('/home');
-            },
+            onTap: _signOut,
             label: 'Log out',
             child: SizedBox(height: 46, child: Row(children: [Expanded(child: Tx('Log Out', size: 15, w: w6, c: C.red)), Tx('›', size: 15, w: w6, c: C.red)])),
           ),
@@ -336,6 +460,36 @@ class _FamilyState extends ConsumerState<FamilyScreen> {
         ]),
       );
 
+  Future<void> _saveRow(String k) async {
+    final v = editCtl.text.trim();
+    final l = ref.read(liveProvider);
+    if (l.signedIn && k == 'allergy') {
+      if (!await _save({'dietary_notes': v})) return;
+    } else if (l.signedIn && k == 'bday' && v.isNotEmpty) {
+      final saved = l.profile?['birthday'];
+      final d = parseBirthday(v);
+      if (saved != null) {
+        if (d == null || _ymd(d) != '$saved') {
+          setState(() => saveErr = 'Your birthday is already saved. Ask your server or our team to change it.');
+          return;
+        }
+      } else {
+        if (d == null) {
+          setState(() => saveErr = 'Add the month, day and year, like 3/14/1990.');
+          return;
+        }
+        if (d.isAfter(DateTime.now())) {
+          setState(() => saveErr = 'That date hasn\'t happened yet.');
+          return;
+        }
+        if (!await _save({'birthday': _ymd(d)})) return;
+      }
+    } else {
+      _prof((p) => v.isEmpty ? p.remove(k) : p[k] = v);
+    }
+    if (mounted) setState(() => editKey = null);
+  }
+
   Widget _profileRow(String k, String label, String hint, String val) {
     final editing = editKey == k;
     return Container(
@@ -349,17 +503,24 @@ class _FamilyState extends ConsumerState<FamilyScreen> {
                 child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                   Tx(label, size: 13, w: w6),
                   const SizedBox(height: 6),
-                  Field(controller: editCtl, hint: hint, h: 46, fill: C.bg),
+                  Field(controller: editCtl, hint: hint, h: 46, fill: C.bg, keyboard: k == 'bday' ? TextInputType.datetime : null),
+                  if (k == 'bday' && ref.read(liveProvider).signedIn) ...[
+                    const SizedBox(height: 6),
+                    Tx('Once saved, your birthday can only be changed by our team.', size: 12, c: C.dim),
+                  ],
+                  if (saveErr != null) ...[
+                    const SizedBox(height: 6),
+                    Semantics(liveRegion: true, child: Tx(saveErr!, size: 12, c: C.red, h: 1.45)),
+                  ],
                   const SizedBox(height: 8),
                   Row(children: [
-                    Expanded(child: Pill('Cancel', h: 42, size: 12, ls: 1, outline: true, onTap: () => setState(() => editKey = null))),
+                    Expanded(child: Pill('Cancel', h: 44, size: 12, ls: 1, outline: true, onTap: () => setState(() {
+                      editKey = null;
+                      saveErr = null;
+                    }))),
                     const SizedBox(width: 8),
                     Expanded(
-                      child: Pill('Save', h: 42, size: 12, w: w7, ls: 1, onTap: () {
-                        final v = editCtl.text.trim();
-                        _prof((p) => v.isEmpty ? p.remove(k) : p[k] = v);
-                        setState(() => editKey = null);
-                      }),
+                      child: Pill(saving ? 'Saving…' : 'Save', h: 44, size: 12, w: w7, ls: 1, onTap: saving ? null : () => _saveRow(k)),
                     ),
                   ]),
                 ]),
@@ -367,7 +528,9 @@ class _FamilyState extends ConsumerState<FamilyScreen> {
             : Tap(
                 onTap: () => setState(() {
                   editKey = k;
-                  editCtl.text = val;
+                  saveErr = null;
+                  final saved = ref.read(liveProvider).profile?['birthday'];
+                  editCtl.text = k == 'bday' && saved != null ? '$saved' : val;
                 }),
                 label: label,
                 child: Container(

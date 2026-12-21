@@ -15,10 +15,20 @@ import '../live.dart';
 import '../state.dart';
 import '../ui.dart';
 
+/// True from joining until the new member leaves the welcome screen, so "You Made The Cut"
+/// shows before the member view takes over.
+final justJoined = ValueNotifier<bool>(false);
+
 class CutScreen extends ConsumerWidget {
   const CutScreen({super.key});
   @override
-  Widget build(BuildContext context, WidgetRef ref) => ref.watch(liveProvider.select((s) => s.signedIn)) ? const _Member() : const CutSignIn();
+  Widget build(BuildContext context, WidgetRef ref) {
+    final signedIn = ref.watch(liveProvider.select((s) => s.signedIn));
+    return ValueListenableBuilder<bool>(
+      valueListenable: justJoined,
+      builder: (_, joining, _) => signedIn && !joining ? const _Member() : const CutSignIn(),
+    );
+  }
 }
 
 String _err(Object e) => QsrApiException.from(e).friendly;
@@ -457,7 +467,7 @@ class _CutSignInState extends ConsumerState<CutSignIn> {
         error = null;
       });
 
-  Future<void> _run(Future<void> Function() f) async {
+  Future<void> _run(Future<void> Function() f, {VoidCallback? onError}) async {
     if (busy) return;
     FocusScope.of(context).unfocus();
     setState(() {
@@ -467,6 +477,7 @@ class _CutSignInState extends ConsumerState<CutSignIn> {
     try {
       await f();
     } catch (e) {
+      onError?.call();
       if (mounted) setState(() => error = _err(e));
     } finally {
       if (mounted) setState(() => busy = false);
@@ -488,6 +499,7 @@ class _CutSignInState extends ConsumerState<CutSignIn> {
         if (newPass.text.length < 8) throw const QsrApiException('Use at least 8 characters for your password.');
         if (newPass.text != newPass2.text) throw const QsrApiException('The passwords don\'t match.');
         if (!agree) throw const QsrApiException('Please agree to the Membership Terms to join.');
+        justJoined.value = true;
         final ready = await ref.read(liveProvider.notifier).signUp(
               email: email.text.trim(),
               password: newPass.text,
@@ -500,20 +512,36 @@ class _CutSignInState extends ConsumerState<CutSignIn> {
           _signedIn();
           _go('welcome');
         } else {
+          justJoined.value = false;
           _go('code');
         }
-      });
+      }, onError: () => justJoined.value = false);
 
   Future<void> _verify() => _run(() async {
+        justJoined.value = true;
         await ref.read(liveProvider.notifier).verifyEmail(email.text.trim(), code.text.trim(), first: first.text.trim(), last: last.text.trim(), phone: phone.text.trim());
         _signedIn();
         if (mounted) _go('welcome');
-      });
+      }, onError: () => justJoined.value = false);
 
+  /// Emails a 6-digit reset code (works on phones: no link to open).
   Future<void> _forgot() => _run(() async {
         if (!email.text.contains('@')) throw const QsrApiException('Enter your email above first.');
         await api.sendPasswordReset(email.text.trim());
-        if (mounted) toast(context, 'We emailed you a link to reset your password.');
+        code.clear();
+        newPass.clear();
+        newPass2.clear();
+        if (mounted) _go('reset');
+      });
+
+  Future<void> _reset() => _run(() async {
+        if (code.text.trim().length < 6) throw const QsrApiException('Enter the 6-digit code from the email.');
+        if (newPass.text.length < 8) throw const QsrApiException('Use at least 8 characters for your password.');
+        if (newPass.text != newPass2.text) throw const QsrApiException('The passwords don\'t match.');
+        await api.resetPasswordWithCode(email.text.trim(), code.text.trim(), newPass.text);
+        await ref.read(liveProvider.notifier).signIn(email.text.trim(), newPass.text);
+        _signedIn();
+        if (mounted) toast(context, 'Password updated. You\'re signed in.');
       });
 
   Widget _input(TextEditingController? c, String hint, {bool obscure = false, double? ls, TextInputType? kb, Iterable<String>? af}) => Field(
@@ -559,7 +587,7 @@ class _CutSignInState extends ConsumerState<CutSignIn> {
               const SizedBox(height: 14),
               Row(children: [
                 const Spacer(),
-                Tap(onTap: _forgot, child: Tx('Forgot password?', size: 13, c: C.mute)),
+                Tap(onTap: busy ? null : _forgot, label: 'Forgot password?', child: SizedBox(height: 44, child: Center(widthFactor: 1, child: Tx('Forgot password?', size: 13, c: C.mute)))),
               ]),
               _error(),
               const SizedBox(height: 14),
@@ -672,7 +700,49 @@ class _CutSignInState extends ConsumerState<CutSignIn> {
                 TextSpan(text: 'Send it again', style: ts(13, w: w6, deco: TextDecoration.underline)),
               ])),
             ),
+            const SizedBox(height: 10),
+            Tap(
+              onTap: () => _go('form'),
+              label: 'Already a member? Sign in',
+              child: SizedBox(height: 44, child: Center(child: Tx('Already a member? Sign in or reset your password', size: 13, c: C.mute, deco: TextDecoration.underline))),
+            ),
           ]),
+        );
+      case 'reset':
+        page = Padding(
+          key: const ValueKey('reset'),
+          padding: EdgeInsets.fromLTRB(22, top, 22, 34),
+          child: AutofillGroup(
+            child: Column(children: [
+              _back(() => _go('form')),
+              Expanded(
+                child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                  Pic(A.cutLogo, w: 180, fit: BoxFit.contain),
+                  const SizedBox(height: 10),
+                  Tx('Check your email.', size: 22, w: w6),
+                  const SizedBox(height: 10),
+                  Tx('We emailed a 6-digit code to ${email.text.trim()}. Enter it and choose a new password.', size: 14, c: C.mute, h: 1.5, align: TextAlign.center),
+                ]),
+              ),
+              _input(code, '6-digit code', ls: 6, kb: TextInputType.number, af: const [AutofillHints.oneTimeCode]),
+              const SizedBox(height: 12),
+              _input(newPass, 'New password (8+ characters)', obscure: true, af: const [AutofillHints.newPassword]),
+              const SizedBox(height: 12),
+              _input(newPass2, 'Confirm new password', obscure: true),
+              _error(),
+              const SizedBox(height: 14),
+              Pill(busy ? 'Saving…' : 'Set New Password', onTap: busy ? null : _reset),
+              const SizedBox(height: 14),
+              Tap(
+                onTap: busy ? null : _forgot,
+                label: 'Send the code again',
+                child: Text.rich(TextSpan(children: [
+                  TextSpan(text: 'Can\'t find it? ', style: ts(13, c: C.mute)),
+                  TextSpan(text: 'Send it again', style: ts(13, w: w6, deco: TextDecoration.underline)),
+                ])),
+              ),
+            ]),
+          ),
         );
       case 'welcome':
         final l = ref.watch(liveProvider);
@@ -708,9 +778,15 @@ class _CutSignInState extends ConsumerState<CutSignIn> {
                 ),
               ]),
             ),
-            Pill('Complete Your Profile', onTap: () => context.push('/family')),
+            Pill('Complete Your Profile', onTap: () {
+              justJoined.value = false;
+              context.push('/family');
+            }),
             const SizedBox(height: 14),
-            Pill('Explore $club', outline: true, onTap: () => _go('splash')),
+            Pill('Explore $club', outline: true, onTap: () {
+              justJoined.value = false;
+              _go('splash');
+            }),
           ]),
         );
       default:
@@ -742,7 +818,7 @@ class _CutSignInState extends ConsumerState<CutSignIn> {
     return PopScope(
       canPop: step == 'splash',
       onPopInvokedWithResult: (did, _) {
-        if (!did) _go(step == 'code' ? 'join' : 'splash');
+        if (!did) _go(step == 'code' ? 'join' : step == 'reset' ? 'form' : 'splash');
       },
       child: ColoredBox(
         color: C.black,

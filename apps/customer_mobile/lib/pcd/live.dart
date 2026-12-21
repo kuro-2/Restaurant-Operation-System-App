@@ -30,6 +30,12 @@ Future<void> initBackend() async {
 CustomerApi get api => _apiCache ??= CustomerApi(brandId: pcdBrandId);
 CustomerApi? _apiCache;
 
+/// Tests only: answer every backend call with [fake] (null puts the real one back).
+void debugUseApi(CustomerApi? fake) {
+  _apiCache = fake;
+  _online = fake != null;
+}
+
 /// The restaurant's app settings (PCD Kitchen → Branding / Holiday themes / Content / Concierge / Features).
 final brandStore = BrandStore(
   slug: pcdSlug,
@@ -91,20 +97,28 @@ class Live {
   int get minRedeem => asInt(program['min_redeem_points'], 0);
   int get tierRank => [for (final t in (program['tiers'] as List? ?? const [])) (t as Map)['key']].indexOf(tierKey);
 
+  /// Statuses that are still ahead of the guest (the backend's reservations.status values).
+  static const liveStatuses = {'PENDING_PAYMENT', 'REQUESTED', 'CONFIRMED', 'ARRIVED', 'LATE', 'SEATED'};
+
   List<Json> get upcomingReservations {
     final now = DateTime.now();
     return [
       for (final r in reservations)
-        if (const {'CONFIRMED', 'PENDING', 'PENDING_PAYMENT', 'SEATED'}.contains(r['status']) &&
+        if (liveStatuses.contains(r['status']) &&
             (DateTime.tryParse('${r['start_at']}')?.isAfter(now.subtract(const Duration(hours: 3))) ?? false))
           r,
     ]..sort((a, b) => '${a['start_at']}'.compareTo('${b['start_at']}'));
   }
 
-  /// The newest order that is still moving.
+  /// The newest order that is still moving. An order whose pickup time is more than 12 hours
+  /// gone (staff never tapped Complete) is not shown as live any more.
   Json? get activeOrder {
+    final cutoff = DateTime.now().subtract(const Duration(hours: 12));
     for (final o in orders) {
-      if (!const {'COMPLETED', 'CANCELLED', 'REFUNDED', 'PENDING_PAYMENT'}.contains(o['status'])) return o;
+      if (const {'COMPLETED', 'CANCELLED', 'REFUNDED', 'PENDING_PAYMENT'}.contains(o['status'])) continue;
+      final at = DateTime.tryParse('${o['promised_at'] ?? o['placed_at'] ?? ''}');
+      if (at != null && at.isBefore(cutoff)) continue;
+      return o;
     }
     return null;
   }
