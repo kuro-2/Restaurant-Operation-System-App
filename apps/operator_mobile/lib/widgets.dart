@@ -7,6 +7,7 @@ import 'pcd.dart';
 
 String roleLabel(String role) => switch (role) {
       'BRAND_HQ_ADMIN' => 'Brand HQ',
+      'FRANCHISE_OWNER' => 'Franchise owner',
       'STORE_MANAGER' => 'Store manager',
       'SHIFT_LEAD' => 'Shift lead',
       'KITCHEN_STAFF' => 'Kitchen',

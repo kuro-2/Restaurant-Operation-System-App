@@ -189,7 +189,7 @@ class PosScreen extends ConsumerWidget {
           for (final o in asJsonList(p['failed_orders']))
             ListTile(
               contentPadding: EdgeInsets.zero,
-              title: Text('#${o['order_number']} · ${formatCents(asInt(o['total_cents']))}'),
+              title: Text('#${o['order_number']}${ctx.seesMoney && o['total_cents'] != null ? ' · ${formatCents(asInt(o['total_cents']))}' : ''}'),
               subtitle: Text('${o['reason'] ?? 'No response'} · ${o['attempts']} tries'),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => showOrderDetail(context, o['id'] as String),

@@ -31,6 +31,16 @@ PayOutcome payOutcome(Json? cs) => switch (cs?['status']) {
       _ => PayOutcome.unsure,
     };
 
+/// What to tell the guest about a checkout that ended without the order or table going ahead.
+/// The server's own message wins: it explains a late payment or a mismatched amount being
+/// refunded (checkout_status late_payment / refund).
+String checkoutEndedText(Json cs) {
+  final m = '${cs['message'] ?? ''}'.trim();
+  if (m.isNotEmpty) return m;
+  if (cs['status'] == 'EXPIRED') return 'The payment page timed out. Nothing was charged.';
+  return (cs['failure_reason'] as String?) ?? 'The payment did not go through. Nothing was charged.';
+}
+
 /// Simulated (test) checkouts mark an order paid without a card. A release build only offers them
 /// when the restaurant has switched `test_checkout` on in its app settings.
 bool get testCheckoutAllowed => !kReleaseMode || brandStore.config.feature('test_checkout', false);
@@ -211,14 +221,7 @@ class _CheckoutSheetState extends State<_CheckoutSheet> with WidgetsBindingObser
         else if (failed) ...[
           Semantics(
             liveRegion: true,
-            child: Tx(
-              status == 'EXPIRED'
-                  ? 'The payment page timed out. Nothing was charged.'
-                  : (cs['failure_reason'] as String?) ?? 'The payment did not go through. Nothing was charged.',
-              size: 14,
-              c: C.soft,
-              h: 1.45,
-            ),
+            child: Tx(checkoutEndedText(cs), size: 14, c: C.soft, h: 1.45),
           ),
           const SizedBox(height: 16),
           Pill('Close', onTap: () => Navigator.pop(context, cs)),

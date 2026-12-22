@@ -101,7 +101,7 @@ class _EditState extends State<EditScreen> {
     final stories = _stories.where((s) => cat == 'All' || s.cat == cat || (cat == 'Careers' && s.cat == 'People')).toList();
     return PcdPage(pad: const EdgeInsets.fromLTRB(20, 0, 20, 28), children: [
       Row(children: [
-        BackBtn(size: 40, onTap: () => context.go('/home')),
+        BackBtn(onTap: () => context.go('/home')),
         const Spacer(),
         Kicker(_month()),
       ]),
@@ -146,7 +146,7 @@ class _EditState extends State<EditScreen> {
         height: 36,
         child: ListView(scrollDirection: Axis.horizontal, children: [
           for (final c in const ['All', 'Specials', 'Openings', 'Events', 'Giving', 'People', 'Careers'])
-            Padding(padding: const EdgeInsets.only(right: 8), child: Chip2(c, on: c == cat, h: 36, size: 13, pad: 14, w: w6, onTap: () => setState(() => cat = c))),
+            Padding(padding: const EdgeInsets.only(right: 8), child: Chip2(c, on: c == cat, h: 44, size: 13, pad: 14, w: w6, onTap: () => setState(() => cat = c))),
         ]),
       ),
       if (cat == 'All' || cat == 'Specials')
@@ -232,7 +232,7 @@ class _EditState extends State<EditScreen> {
               Tx(s.body, size: 14, c: C.soft, h: 1.55),
               if (s.apply) ...[
                 const SizedBox(height: 12),
-                Pill('Apply in the App', h: 42, size: 12, w: w7, ls: 1, expand: false, pad: 18, onTap: () => Navigator.of(context, rootNavigator: true).push(_fadeRoute(const _ApplyPage()))),
+                Pill('Apply in the App', h: 44, size: 12, w: w7, ls: 1, expand: false, pad: 18, onTap: () => Navigator.of(context, rootNavigator: true).push(_fadeRoute(const _ApplyPage()))),
               ] else if (s.cta != null) ...[
                 const SizedBox(height: 10),
                 Tap(
@@ -301,7 +301,7 @@ class _ApplyPageState extends State<_ApplyPage> {
         Kicker(label),
         const SizedBox(height: 8),
         Wrap(spacing: 6, runSpacing: 6, children: [
-          for (final it in items) Semantics(selected: it == value, child: Chip2(it, on: it == value, h: 36, size: 12, pad: 12, onTap: () => pick(it))),
+          for (final it in items) Semantics(selected: it == value, child: Chip2(it, on: it == value, h: 44, size: 12, pad: 12, onTap: () => pick(it))),
         ]),
       ]);
 

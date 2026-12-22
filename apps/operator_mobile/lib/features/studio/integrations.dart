@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../pcd.dart';
 import '../../state.dart';
 import '../../widgets.dart';
+import 'cover_editor.dart';
 import 'kit.dart';
 
 final _intProvider = FutureProvider.autoDispose<Json>((ref) {
@@ -82,7 +83,7 @@ class _Body extends ConsumerWidget {
             const SizedBox(height: 8),
             _ConnCard(p: p, store: null, storeName: p.perStore ? 'All locations (defaults)' : 'Brand', c: conn(p.code, null), can: can, stores: stores),
             if (p.perStore)
-              for (final s in stores) _ConnCard(p: p, store: '${s['id']}', storeName: '${s['name']}', c: conn(p.code, '${s['id']}'), can: can, inherit: conn(p.code, null)),
+              for (final s in stores) _ConnCard(p: p, store: '${s['id']}', storeName: '${s['name']}', c: conn(p.code, '${s['id']}'), can: can, inherit: conn(p.code, null), stores: stores),
             if (p.code == 'NEXORA')
               QsrCard(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -146,7 +147,15 @@ class _ConnCardState extends ConsumerState<_ConnCard> {
   late int interval = asInt(widget.c?['sync_interval_minutes'], 3);
   bool dirty = false;
 
+  /// What stops a save: bad cover rules / events (OpenTable) or menu filters (Toast).
+  List<String> get _errors => switch (widget.p.code) {
+        'OPENTABLE' => coverSettingsErrors(settings),
+        'TOAST' => menuFilterErrors(settings),
+        _ => const [],
+      };
+
   Future<void> _save() async {
+    if (_errors.isNotEmpty) return;
     final ctx = ref.read(storeContextProvider)!;
     final r = await act(context, () => ref.read(opApiProvider).saveIntegration(ctx.brandId, widget.store, widget.p.code, mode: mode == 'INHERIT' ? '${widget.inherit?['mode'] ?? 'SIMULATED'}' : mode, settings: settings, interval: widget.p.code == 'OPENTABLE' ? interval : null),
         done: 'Saved.');
@@ -222,7 +231,7 @@ class _ConnCardState extends ConsumerState<_ConnCard> {
                 ),
               JsonFields(
                 data: settings,
-                skip: const {'locations'},
+                skip: const {'locations', ...coverKeys, ...menuFilterKeys},
                 order: const ['base_url', 'source', 'default_location_id'],
                 touch: () => setState(() => dirty = true),
                 labels: const {
@@ -246,6 +255,9 @@ class _ConnCardState extends ConsumerState<_ConnCard> {
                   'default_location_id': 'Nexora store for a restaurant not listed below (optional)',
                 },
               ),
+              if (widget.p.code == 'OPENTABLE') CoverSettingsEditor(settings: settings, touch: () => setState(() => dirty = true)),
+              if (widget.p.code == 'TOAST')
+                MenuFilterEditor(settings: settings, touch: () => setState(() => dirty = true), stores: widget.store == null ? widget.stores : const []),
               if (widget.p.code == 'NEXORA') ...[
                 const Kicker('Nexora store for each restaurant'),
                 Text('The store ID each restaurant has in Nexora (Guest 360 → Stores). Guests, bookings and orders wait until their restaurant has one, then go by themselves.',
@@ -274,7 +286,7 @@ class _ConnCardState extends ConsumerState<_ConnCard> {
             ]),
           ),
           Wrap(spacing: 8, runSpacing: 8, children: [
-            if (widget.can) FilledButton(onPressed: dirty ? _save : null, child: const Text('Save')),
+            if (widget.can) FilledButton(onPressed: dirty && _errors.isEmpty ? _save : null, child: const Text('Save')),
             if (widget.store != null && widget.p.code == 'TOAST')
               OutlinedButton(onPressed: () async {
                 final r = await act(context, () => ref.read(opApiProvider).syncToastMenu(widget.store!));

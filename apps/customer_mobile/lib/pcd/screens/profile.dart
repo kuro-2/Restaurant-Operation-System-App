@@ -159,11 +159,8 @@ class _FamilyState extends ConsumerState<FamilyScreen> {
     await _save({'allergens': codesFor(on, existing)});
   }
 
+  /// The account, this phone's saved details, family, chat and every bag go together.
   void _signOut() {
-    final pcd = ref.read(pcdProvider.notifier);
-    pcd.signOut();
-    pcd.resetDemo(); // this phone's saved details, family and demo history go with the account
-    pcd.saveChats([]);
     ref.read(liveProvider.notifier).signOut();
     context.go('/home');
   }
@@ -189,7 +186,7 @@ class _FamilyState extends ConsumerState<FamilyScreen> {
     Widget dietChips(List<String> on, ValueChanged<String> pick) => Wrap(spacing: 6, runSpacing: 6, children: [
           for (final d in diets) Semantics(selected: on.contains(d), child: Chip2(d, on: on.contains(d), h: 44, size: 12, pad: 12, onTap: () => pick(d))),
         ]);
-    Widget smallBtn(String label, VoidCallback onTap, {bool solid = false}) => Expanded(child: Pill(label, h: 42, size: 12, w: solid ? w7 : w6, ls: 1, outline: !solid, onTap: onTap));
+    Widget smallBtn(String label, VoidCallback onTap, {bool solid = false}) => Expanded(child: Pill(label, h: 44, size: 12, w: solid ? w7 : w6, ls: 1, outline: !solid, onTap: onTap));
 
     return PcdPage(gap: 22, children: [
       Row(children: [
@@ -242,7 +239,7 @@ class _FamilyState extends ConsumerState<FamilyScreen> {
           duration: const Duration(milliseconds: 200),
           alignment: Alignment.topCenter,
           child: !famForm
-              ? Align(alignment: Alignment.centerLeft, child: Tap(onTap: () => setState(() => famForm = true), child: Tx('+ Add a family member', size: 14, w: w6, deco: TextDecoration.underline)))
+              ? Align(alignment: Alignment.centerLeft, child: Tap(onTap: () => setState(() => famForm = true), label: 'Add a family member', child: SizedBox(height: 44, child: Center(widthFactor: 1, child: Tx('+ Add a family member', size: 14, w: w6, deco: TextDecoration.underline)))))
               : Panel(
                   pad: const EdgeInsets.all(14),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -253,7 +250,7 @@ class _FamilyState extends ConsumerState<FamilyScreen> {
                     Row(children: [
                       for (final (i, r) in const ['Spouse', 'Partner', 'Child', 'Parent'].indexed) ...[
                         if (i > 0) const SizedBox(width: 6),
-                        Expanded(child: Chip2(r, on: r == rel, h: 36, size: 12, pad: 2, w: w6, onTap: () => setState(() => rel = r))),
+                        Expanded(child: Chip2(r, on: r == rel, h: 44, size: 12, pad: 2, w: w6, onTap: () => setState(() => rel = r))),
                       ],
                     ]),
                     const SizedBox(height: 10),
@@ -326,7 +323,7 @@ class _FamilyState extends ConsumerState<FamilyScreen> {
                     label: n,
                     child: AnimatedContainer(
                       duration: const Duration(milliseconds: 160),
-                      height: 36,
+                      height: 44,
                       alignment: Alignment.center,
                       decoration: BoxDecoration(color: n == nutPick ? C.ink : Colors.transparent, borderRadius: BorderRadius.circular(999)),
                       child: Tx(n, size: 12, w: w6, c: n == nutPick ? C.bg : C.ink),
@@ -386,7 +383,8 @@ class _FamilyState extends ConsumerState<FamilyScreen> {
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           _link('Payment method', () => context.push('/wallet')),
           _link('Points history', () => context.go('/cut')),
-          _link('Notifications', () => toast(context, 'Notifications are on for reservations and orders.')),
+          // the app has no push notifications: say how the restaurant actually reaches the guest
+          _link('Notifications', () => toast(context, 'The app doesn\'t send notifications yet. We text or email you about your reservations and orders.')),
           if (cfg.allowToggle('customer'))
             ValueListenableBuilder<String?>(
               valueListenable: themeChoice,
@@ -399,7 +397,7 @@ class _FamilyState extends ConsumerState<FamilyScreen> {
                     Expanded(child: Tx('Appearance', size: 15, w: w6)),
                     for (final (k, label) in const [('dark', 'Dark'), ('light', 'Light'), ('system', 'Auto')]) ...[
                       const SizedBox(width: 6),
-                      Chip2(label, on: cur == k, h: 32, size: 12, pad: 12, onTap: () async {
+                      Chip2(label, on: cur == k, h: 44, size: 12, pad: 12, onTap: () async {
                         themeChoice.value = k;
                         (await SharedPreferences.getInstance()).setString('pcdThemeMode', k);
                       }),
@@ -456,7 +454,7 @@ class _FamilyState extends ConsumerState<FamilyScreen> {
           Container(width: 40, height: 40, alignment: Alignment.center, decoration: const BoxDecoration(shape: BoxShape.circle, color: Color(0xFF2A2A2A)), child: Tx(ini, size: 13, w: w6)),
           const SizedBox(width: 12),
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Tx(name, size: 15, w: w5), Tx(sub, size: 12, c: C.dim)])),
-          if (onRemove != null) Tap(onTap: onRemove, child: Tx('Remove', size: 12, c: C.dim, deco: TextDecoration.underline)),
+          if (onRemove != null) Tap(onTap: onRemove, label: 'Remove $name', child: SizedBox(height: 44, child: Center(widthFactor: 1, child: Padding(padding: const EdgeInsets.only(left: 12), child: Tx('Remove', size: 12, c: C.dim, deco: TextDecoration.underline))))),
         ]),
       );
 

@@ -33,9 +33,20 @@ class StoreContext {
   String get name => membership['display_name'] as String? ?? '';
   bool get training => store['is_training_mode'] == true;
 
-  static const _rank = {'CURBSIDE_RUNNER': 1, 'KITCHEN_STAFF': 2, 'SHIFT_LEAD': 3, 'STORE_MANAGER': 4, 'BRAND_HQ_ADMIN': 5};
-  bool atLeast(String r) => (_rank[role] ?? 0) >= (_rank[r] ?? 99);
+  /// The server's ladder (app.role_rank): a runner and kitchen staff share a rank, so anything
+  /// open to one is open to the other. Rules that only bind runners are written out as [isRunner].
+  static const rank = {'CURBSIDE_RUNNER': 20, 'KITCHEN_STAFF': 20, 'SHIFT_LEAD': 30, 'STORE_MANAGER': 40, 'FRANCHISE_OWNER': 50, 'BRAND_HQ_ADMIN': 60};
+  bool atLeast(String r) => (rank[role] ?? 0) >= (rank[r] ?? 999);
   bool get isHq => role == 'BRAND_HQ_ADMIN';
+
+  /// op_advance_order: a curbside runner may only hand orders over (READY → COMPLETED).
+  bool get isRunner => role == 'CURBSIDE_RUNNER';
+
+  /// Order totals, payments and sales reach managers and up only (op_orders / op_dashboard send null below).
+  bool get seesMoney => atLeast('STORE_MANAGER');
+
+  /// The store's IANA timezone (America/Detroit when the server sent none).
+  String get timezone => '${store['timezone'] ?? ''}'.trim().isEmpty ? 'America/Detroit' : '${store['timezone']}';
 }
 
 class StoreSelection extends Notifier<String?> {
@@ -131,10 +142,12 @@ final dashboardProvider = FutureProvider.autoDispose<Json>((ref) async {
   return ref.read(opApiProvider).dashboard(ctx.storeId);
 });
 
+/// The board: every active order, most urgent first (op_orders ACTIVE, the server's 200 maximum).
+/// The list is an [OrderPage]: `hasMore` says the server had more than it sent.
 final activeOrdersProvider = FutureProvider.autoDispose<List<Json>>((ref) async {
   ref.watch(liveTickProvider);
   final ctx = ref.watch(storeContextProvider)!;
-  return ref.read(opApiProvider).orders(ctx.storeId);
+  return ref.read(opApiProvider).orders(ctx.storeId, limit: OperatorApi.activeOrdersLimit);
 });
 
 final historyOrdersProvider = FutureProvider.autoDispose<List<Json>>((ref) async {
@@ -180,4 +193,19 @@ final posProvider = FutureProvider.autoDispose<Json>((ref) async {
 final adminProvider = FutureProvider.autoDispose<Json>((ref) async {
   final ctx = ref.watch(storeContextProvider)!;
   return ref.read(opApiProvider).storeAdmin(ctx.storeId);
+});
+
+/// Payments that need a person: refunds to finish in Toast, late payments, wrong amounts
+/// (op_payment_issues, shift lead and up). Follows the live tick.
+final paymentIssuesProvider = FutureProvider.autoDispose<Json>((ref) async {
+  ref.watch(liveTickProvider);
+  final ctx = ref.watch(storeContextProvider)!;
+  return ref.read(opApiProvider).paymentIssues(ctx.storeId);
+});
+
+/// The rush controls and slot capacity as saved (op_store_controls, kitchen staff and up).
+final storeControlsProvider = FutureProvider.autoDispose<Json>((ref) async {
+  ref.watch(liveTickProvider);
+  final ctx = ref.watch(storeContextProvider)!;
+  return ref.read(opApiProvider).readStoreControls(ctx.storeId);
 });

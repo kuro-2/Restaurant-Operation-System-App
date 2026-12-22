@@ -23,6 +23,7 @@ import 'package:toast_modifier_engine/toast_modifier_engine.dart' show ModifierE
 import 'package:url_launcher/url_launcher.dart';
 
 import '../checkout.dart';
+import '../data.dart' show storeDirectoryProvider;
 import '../live.dart';
 import '../state.dart';
 import '../ui.dart';
@@ -42,7 +43,10 @@ class _Item {
         mods = [for (final m in (j['modifier_group_ids'] as List? ?? const [])) '$m'],
         diet = [for (final d in (j['diet'] as List? ?? const [])) '$d'],
         allergens = [for (final a in (j['allergens'] as List? ?? const [])) '$a'],
-        soldOut = j['stock_status'] == 'OUT_OF_STOCK';
+        soldOut = j['stock_status'] == 'OUT_OF_STOCK',
+        availableNow = j['available_now'] != false,
+        availableLabel = '${j['available_label'] ?? ''}'.trim(),
+        priceIsFrom = j['price_is_from'] == true;
   final Json j;
   final String id, name, img, desc;
   final int price;
@@ -50,7 +54,48 @@ class _Item {
   final String? groupId;
   final List<String> mods, diet, allergens;
   final bool soldOut;
+
+  /// Served right now (the restaurant's serving hours for this dish, e.g. lunch only).
+  final bool availableNow;
+
+  /// "Served 11 AM–3 PM" (empty = whenever the restaurant is open).
+  final String availableLabel;
+
+  /// The price is the smallest size: shown as "from $27".
+  final bool priceIsFrom;
+
+  String priceText(String Function(num) money) => priceIsFrom ? 'from ${money(price)}' : money(price);
+
+  /// "Lunch Box is served 11 AM–3 PM." (the server says the same if it is ordered outside them).
+  String get servedLine {
+    final l = availableLabel.trim();
+    if (l.isEmpty) return '$name isn\'t served right now.';
+    return '$name is ${l[0].toLowerCase()}${l.substring(1)}${l.endsWith('.') ? '' : '.'}';
+  }
 }
+
+/// The store's checkout state from customer_boot (stores[].state): checkout_mode is OFF,
+/// SIMULATED, SANDBOX or PRODUCTION; pay_at_counter is true only when checkout is OFF and the store
+/// does pickup.
+Json storeCheckoutState(BootData? b, String storeId) {
+  if (b == null) return const {};
+  final st = asJsonList(b.raw['stores']).where((x) => x['id'] == storeId).firstOrNull;
+  return st == null ? const {} : asJson(st['state']);
+}
+
+/// Pickup can be paid at the counter, known before the guest tries to pay.
+bool payAtCounterUpFront(BootData? b, String storeId) => storeCheckoutState(b, storeId)['pay_at_counter'] == true;
+
+/// What place_order / get_order say about the money (payment_state).
+String paymentStateLine(Json o) => switch ('${o['payment_state'] ?? ''}') {
+      'PAID' => 'Paid through Toast.',
+      'PAY_AT_COUNTER' => 'You pay at the counter when you pick it up.',
+      'AWAITING_PAYMENT' => 'Waiting for Toast to confirm your payment.',
+      'REFUNDED' => 'Refunded to your card.',
+      'NOT_PAID' => 'Not paid. Nothing was charged.',
+      'NOTHING_DUE' => 'Nothing to pay on this order.',
+      _ => 'Paid through Toast.',
+    };
 
 /// The first pickup time a closed restaurant offers ("Tomorrow · 11:00 AM"), or null.
 final nextOpenProvider = FutureProvider.autoDispose.family<String?, String>((ref, storeId) async {
@@ -85,6 +130,16 @@ class _OrderState extends ConsumerState<OrderScreen> {
   String screen = 'menu';
   String? ai, aiQ, err, promoMsg;
   bool busy = false;
+
+  /// The restaurant told us its online payment (Toast checkout) is off, so pickup orders can be
+  /// paid at the counter. Only ever offered when the server says so, and never for delivery:
+  /// up front from customer_boot (store state checkout_mode 'OFF' / pay_at_counter), or from a
+  /// place_order answer.
+  String? counterStore;
+  bool get counterOk => !isDel && (counterStore == sid || payAtCounterUpFront(ref.read(bootProvider(sid)).value, sid));
+
+  /// What the server said about a payment that is still being checked (still_open on cancel).
+  String? pendingNote;
   final aiIn = TextEditingController(), notes = TextEditingController(), promoIn = TextEditingController();
   final addr = TextEditingController(), city = TextEditingController(text: 'West Bloomfield'), zip = TextEditingController();
   Json? delivery; // {line1, city, state, zip, lat, lng}
@@ -130,14 +185,14 @@ class _OrderState extends ConsumerState<OrderScreen> {
   }
 
   Venue get venue => orderable.firstWhere((v) => v.storeId == sid, orElse: () => orderable.first);
-  String get giftUrl => brandStore.config.text('gift_card_url', '').trim();
+  String get giftUrl => giftCardUrl() ?? '';
   List<String> get modes {
     final cfg = brandStore.config;
     return [
       if (cfg.feature('pickup')) 'Carry Out',
       if (cfg.feature('delivery')) 'Delivery',
       // Gift cards are sold on the restaurant's own (Toast) gift card page; the app never pretends to sell one.
-      if (cfg.feature('gift_cards') && giftUrl.startsWith('https://')) 'Gift Card',
+      if (giftCardUrl() != null) 'Gift Card',
     ];
   }
 
@@ -160,6 +215,7 @@ class _OrderState extends ConsumerState<OrderScreen> {
     bagN.setStore(id);
     promoIn.clear();
     setState(() {
+      err = null;
       delivery = null;
       promoMsg = null;
       _quote = null;
@@ -185,6 +241,11 @@ class _OrderState extends ConsumerState<OrderScreen> {
       toast(context, '${it.name} is sold out right now.');
       return;
     }
+    // outside its serving hours it can only go on an order for a later time (the server checks it)
+    if (!it.availableNow && bag.scheduledFor == null) {
+      toast(context, '${it.servedLine} Pick a later time to order it ahead.');
+      return;
+    }
     final engine = boot.engine;
     if (!it.mods.any((g) => engine.group(g) != null)) {
       _addLine(it, const [], '', it.price);
@@ -208,7 +269,7 @@ class _OrderState extends ConsumerState<OrderScreen> {
 
   /// Picks dishes from this restaurant's real menu for what the guest asked for.
   ({String text, List<_Item> items}) _craving(String query, List<_Item> menu) {
-    final avail = menu.where((i) => !i.soldOut).toList();
+    final avail = menu.where((i) => !i.soldOut && i.availableNow).toList();
     if (avail.isEmpty) return (text: 'The menu is still loading.', items: const []);
     final t = query.toLowerCase();
     final m = RegExp(r'for (\d+)').firstMatch(t);
@@ -255,8 +316,8 @@ class _OrderState extends ConsumerState<OrderScreen> {
       // no tip when the restaurant has tips switched off (the guest never saw a tip choice)
       'tip_percent': cfg.feature('tips') ? (b.tipPct ?? cfg.featureValue<num>('default_tip', 18).toInt()) : 0,
       if (b.promo != null) 'promo_code': b.promo,
-      if (b.rewardId != null && l.signedIn) 'reward_id': b.rewardId,
-      if (b.usePoints && l.signedIn) 'redeem_points': l.points,
+      if (b.rewardId != null && l.isMember) 'reward_id': b.rewardId,
+      if (b.usePoints && l.isMember) 'redeem_points': l.points,
       if (b.scheduledFor != null) 'scheduled_for': b.scheduledFor,
       if (isDel && delivery != null) 'delivery': {...delivery!, if (note.isNotEmpty) 'notes': note},
       if (!l.signedIn && l.guestToken != null) 'guest_token': l.guestToken,
@@ -347,7 +408,7 @@ class _OrderState extends ConsumerState<OrderScreen> {
     return null;
   }
 
-  Future<void> _place(Json q) async {
+  Future<void> _place(Json q, {bool counter = false}) async {
     if (busy) return; // a double tap places one order
     setState(() {
       busy = true;
@@ -358,7 +419,11 @@ class _OrderState extends ConsumerState<OrderScreen> {
       if (!mounted) return;
       final store = sid;
       final title = '${venue.name} · ${count == 1 ? '1 item' : '$count items'}';
-      final base = {..._payload(), 'expected_total_cents': q['total_cents'], 'payment': {'method_label': 'Toast checkout'}};
+      final base = {
+        ..._payload(),
+        'expected_total_cents': q['total_cents'],
+        'payment': counter ? {'method': 'PAY_AT_COUNTER', 'method_label': 'Pay at the counter'} : {'method_label': 'Toast checkout'},
+      };
       var o = await api.placeOrder({...base, 'idempotency_key': bag.checkoutKey});
       var checkout = _checkoutOf(o);
       if (checkout == null && o['idempotent_replay'] == true && const {'PENDING_PAYMENT', 'CANCELLED', 'EXPIRED'}.contains(o['status'])) {
@@ -391,6 +456,9 @@ class _OrderState extends ConsumerState<OrderScreen> {
         setState(() {
           err = x.friendly;
           _quote = null; // a changed price shows the new total
+          // the server's word that online payment is off here: pickup can be paid at the counter
+          if (x.friendly.toLowerCase().contains('pay at the counter')) counterStore = sid;
+          if (x.friendly.toLowerCase().contains('takes payment online')) counterStore = null;
         });
       }
     } finally {
@@ -406,18 +474,34 @@ class _OrderState extends ConsumerState<OrderScreen> {
       case PayOutcome.notPaid:
         bagN.setPending(null);
         bagN.renewKey();
-        setState(() => err = switch (cs?['status']) {
-              'CANCELLED' => 'Payment cancelled. Your bag is still here.',
-              'EXPIRED' => 'The payment page timed out. Nothing was charged. Your bag is still here.',
-              _ => 'The payment didn\'t go through, so the order wasn\'t sent. Nothing was charged.',
-            });
+        // a payment that arrived late, or didn't match, is refunded: the server explains it
+        final refunded = cs?['late_payment'] != null || cs?['refund'] != null;
+        setState(() {
+          pendingNote = null;
+          err = refunded && '${cs?['message'] ?? ''}'.isNotEmpty
+              ? '${cs!['message']} Your bag is still here.'
+              : switch (cs?['status']) {
+                  'CANCELLED' => 'Payment cancelled. Your bag is still here.',
+                  'EXPIRED' => 'The payment page timed out. Nothing was charged. Your bag is still here.',
+                  _ => _notSent('${cs?['message'] ?? ''}'),
+                };
+        });
       case PayOutcome.unsure:
         // Toast hasn't answered yet: keep the same order (and key) and never ask to pay twice.
-        setState(() => err = null);
+        setState(() {
+          err = null;
+          pendingNote = cs?['still_open'] == true && cs?['message'] != null ? '${cs!['message']}' : null;
+        });
     }
   }
 
+  static String _notSent(String said) {
+    final why = said.trim().isEmpty ? 'The payment didn\'t go through, so the order wasn\'t sent.' : said.trim();
+    return why.contains('Nothing was charged') ? why : '$why Nothing was charged.';
+  }
+
   void _done(Json o, String store) {
+    pendingNote = null;
     bagN.ordered(store);
     promoIn.clear();
     notes.clear();
@@ -465,7 +549,7 @@ class _OrderState extends ConsumerState<OrderScreen> {
     _tick = Timer.periodic(const Duration(seconds: 30), (_) {
       if (mounted && screen == 'placed') setState(() {});
     });
-    _watch = api.watchOrder(o['id'] as String, guestToken: guestToken).listen((j) {
+    _watch = api.watchOrder(o['id'] as String, guestToken: ref.read(liveProvider).guestTokenFor(o['id'] as String?)).listen((j) {
       if (!mounted) return;
       final before = placed?['status'];
       setState(() => placed = {...?placed, ...j});
@@ -502,7 +586,7 @@ class _OrderState extends ConsumerState<OrderScreen> {
       err = null;
     });
     try {
-      final full = await api.order('${o['id']}', guestToken: guestToken);
+      final full = await api.order('${o['id']}', guestToken: ref.read(liveProvider).guestTokenFor('${o['id']}'));
       if (!mounted) return;
       final st = asJson(full['store'])['id'] as String?;
       final target = orderable.any((v) => v.storeId == st) ? st! : sid;
@@ -520,7 +604,8 @@ class _OrderState extends ConsumerState<OrderScreen> {
       for (final ri in wanted) {
         final it = menu['${ri['catalog_item_id']}'];
         final name = '${ri['name'] ?? it?.name ?? 'An item'}';
-        if (it == null || it.soldOut) {
+        // the same rule as adding by hand: a dish outside its serving hours only for a later time
+        if (it == null || it.soldOut || (!it.availableNow && bag.scheduledFor == null)) {
           missing.add(name);
           continue;
         }
@@ -966,7 +1051,7 @@ class _OrderState extends ConsumerState<OrderScreen> {
             const SizedBox(height: 10),
             Wrap(spacing: 6, runSpacing: 6, children: [
               for (final (k, label) in const [('usual', 'Chef\'s picks'), ('carb', 'Lighter picks'), ('four', 'Dinner for 4'), ('allergy', 'Note an allergy')])
-                Chip2(label, on: ai == k, h: 34, size: 12, pad: 12, w: w4, onTap: () => setState(() {
+                Chip2(label, on: ai == k, h: 44, size: 12, pad: 12, w: w4, onTap: () => setState(() {
                       ai = k;
                       aiQ = null;
                     })),
@@ -1042,23 +1127,26 @@ class _OrderState extends ConsumerState<OrderScreen> {
       decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: C.line))),
       child: Tap(
         onTap: () => _add(d, b),
-        label: '${d.soldOut ? '${d.name}, sold out' : 'Add ${d.name}'}${q > 0 ? ', $q in your bag' : ''}',
-        child: Row(children: [
+        label: '${d.soldOut ? '${d.name}, sold out' : (!d.availableNow ? '${d.servedLine} Add for a later time' : 'Add ${d.name}')}${q > 0 ? ', $q in your bag' : ''}',
+        child: Opacity(
+          opacity: d.availableNow || d.soldOut ? 1 : 0.45,
+          child: Row(children: [
           if (d.img.isNotEmpty) ...[Pic(d.img, w: 76, h: 76, r: 12), const SizedBox(width: 12)],
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Row(children: [
                 Expanded(child: Tx(d.name, size: 15, w: w6)),
-                Tx(cents(d.price), size: 15, w: w6),
+                Tx(d.priceText(cents), size: 15, w: w6),
               ]),
               if (d.desc.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 3), child: Tx(d.desc, size: 12, c: C.dim, h: 1.4, max: 2)),
-              if (d.soldOut || (nut != 'Hide' && d.cal != null) || d.diet.isNotEmpty || hits.isNotEmpty)
+              if (d.soldOut || d.availableLabel.isNotEmpty || (nut != 'Hide' && d.cal != null) || d.diet.isNotEmpty || hits.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.only(top: 5),
                   child: Wrap(spacing: 6, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
                     for (final k in d.diet)
                       if (DietMark.labels.containsKey(k)) DietMark(k, size: 16),
                     if (d.soldOut) badge('Sold out', alert: true),
+                    if (!d.soldOut && d.availableLabel.isNotEmpty) badge(d.availableLabel),
                     if (!d.soldOut && nut != 'Hide' && d.cal != null) badge('${d.cal} cal'),
                     if (hits.isNotEmpty) badge('Contains ${hits.join(', ')}', alert: true),
                   ]),
@@ -1075,6 +1163,7 @@ class _OrderState extends ConsumerState<OrderScreen> {
             child: Tx(q > 0 ? '$q' : '+', size: q > 0 ? 15 : 20, w: w6, c: q > 0 ? C.bg : C.ink),
           ),
         ]),
+        ),
       ),
     );
   }
@@ -1274,7 +1363,7 @@ class _OrderState extends ConsumerState<OrderScreen> {
             const SizedBox(height: 4),
             Semantics(
               liveRegion: true,
-              child: Tx('You started paying for this order on Toast. We\'re waiting for Toast to confirm it, so you won\'t be charged twice.', size: 13, c: C.mute, h: 1.45),
+              child: Tx(pendingNote ?? 'You started paying for this order on Toast. We\'re waiting for Toast to confirm it, so you won\'t be charged twice.', size: 13, c: C.mute, h: 1.45),
             ),
             const SizedBox(height: 10),
             Pill(busy ? 'Checking…' : 'Check payment', h: 44, size: 12, w: w7, ls: 1, onTap: busy ? null : () => _checkPending()),
@@ -1351,7 +1440,7 @@ class _OrderState extends ConsumerState<OrderScreen> {
           ],
         ]),
       ],
-      if (l.signedIn && cfg.feature('rewards')) ...[
+      if (l.isMember && cfg.feature('rewards')) ...[
         const SizedBox(height: 18),
         const Kicker('The Cut'),
         const SizedBox(height: 4),
@@ -1449,12 +1538,22 @@ class _OrderState extends ConsumerState<OrderScreen> {
       for (final w in warnings) Padding(padding: const EdgeInsets.only(bottom: 6), child: Tx(w, size: 12, c: C.gold)),
       for (final e in errors) Padding(padding: const EdgeInsets.only(bottom: 6), child: Semantics(liveRegion: true, child: Tx(e, size: 13, c: C.red))),
       ..._totals(q),
-      if (earn > 0) Padding(padding: const EdgeInsets.only(top: 8), child: Tx(l.signedIn ? 'You\'ll earn ${pts(earn)} ${l.pointsLabel} on this order.' : 'Members earn ${pts(earn)} ${l.pointsLabel} on this order.', size: 12, c: C.mute)),
+      if (earn > 0) Padding(padding: const EdgeInsets.only(top: 8), child: Tx(l.isMember ? 'You\'ll earn ${pts(earn)} ${l.pointsLabel} on this order.' : 'Members earn ${pts(earn)} ${l.pointsLabel} on this order.', size: 12, c: C.mute)),
       const SizedBox(height: 14),
-      Tx(cfg.text('checkout_note', 'Payment is handled by Toast. Your order goes to the kitchen once Toast confirms it.'), size: 12, c: C.dim, h: 1.45),
+      Tx(
+        counterOk
+            ? 'Online payment isn\'t on at ${venue.name} right now. Your order goes to the kitchen now and you pay at the counter when you pick it up.'
+            : cfg.text('checkout_note', 'Payment is handled by Toast. Your order goes to the kitchen once Toast confirms it.'),
+        size: 12,
+        c: C.dim,
+        h: 1.45,
+      ),
       if (err != null) Padding(padding: const EdgeInsets.only(top: 12), child: Semantics(liveRegion: true, child: Tx(err!, size: 13, c: C.red, align: TextAlign.center))),
       const SizedBox(height: 14),
-      Pill(busy ? 'Working…' : 'Pay ${cents((q['total_cents'] as num?) ?? 0)} with Toast', onTap: busy || blocked ? null : () => _place(q)),
+      if (counterOk)
+        Pill(busy ? 'Working…' : 'Place Order · Pay ${cents((q['total_cents'] as num?) ?? 0)} at the Counter', onTap: busy || blocked ? null : () => _place(q, counter: true))
+      else
+        Pill(busy ? 'Working…' : 'Pay ${cents((q['total_cents'] as num?) ?? 0)} with Toast', onTap: busy || blocked ? null : () => _place(q)),
     ]);
   }
 
@@ -1500,9 +1599,9 @@ class _OrderState extends ConsumerState<OrderScreen> {
             const SizedBox(height: 10),
             Tx(
               switch (pos) {
-                'ACCEPTED' || 'SENT' => 'Sent to the kitchen through Toast.',
+                'ACCEPTED' || 'SENT' => 'Sent to the kitchen through Toast.${o['payment_state'] == 'PAY_AT_COUNTER' ? ' You pay at the counter.' : ''}',
                 'QUEUED_OFFLINE' || 'FAILED' => 'The restaurant has your order and is entering it now.',
-                _ => o['status'] == 'FAILED_POS_HANDOFF' ? 'The restaurant has your order and is entering it now.' : 'Paid through Toast.',
+                _ => o['status'] == 'FAILED_POS_HANDOFF' ? 'The restaurant has your order and is entering it now.' : paymentStateLine(o),
               },
               size: 12,
               c: C.dim,
@@ -1527,13 +1626,18 @@ class _OrderState extends ConsumerState<OrderScreen> {
         ),
       Row(children: [
         Expanded(
-          child: Pill('Call ${where.split(' ').first}', h: 46, size: 13, ls: 0, outline: true, onTap: () {
-            final p = store['phone'] as String?;
-            if (p != null) {
-              launchTel(p);
-            } else {
-              toast(context, 'Calling $where…');
-            }
+          // the order's store phone, else the restaurant directory's; no number, no call button
+          child: Builder(builder: (_) {
+            final dir = ref.watch(storeDirectoryProvider).value ?? const {};
+            final p = '${store['phone'] ?? dir['${store['id'] ?? sid}']?['phone'] ?? ''}'.trim();
+            return Pill(
+              p.isEmpty ? 'No phone on file' : 'Call ${where.split(' ').first}',
+              h: 46,
+              size: 13,
+              ls: 0,
+              outline: true,
+              onTap: p.isEmpty ? null : () => launchTel(p),
+            );
           }),
         ),
         const SizedBox(width: 8),

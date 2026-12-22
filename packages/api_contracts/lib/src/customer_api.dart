@@ -52,6 +52,13 @@ class CustomerApi {
           'marketing_email': marketingEmail,
           'marketing_sms': marketingSms,
         });
+        // With email confirmation on, Supabase answers an email that already has an account with a
+        // look-alike user that has no identities (and sends no code). Say so instead of waiting
+        // for a code that never comes.
+        final u = res.user;
+        if (res.session == null && u != null && (u.identities?.isEmpty ?? false)) {
+          throw const QsrApiException('That email already has an account. Try signing in.', code: 'already_registered');
+        }
         return res.session != null;
       });
 
@@ -96,6 +103,14 @@ class CustomerApi {
 
   Future<Json?> myProfile() async {
     final r = await _rpc<Object?>('my_profile', {'p_brand_id': brandId});
+    return r == null ? null : asJson(r);
+  }
+
+  /// Activates The Cut with an invitation code (activate_membership). The signed-in account's
+  /// email must match an unused, unexpired invitation. Returns my_profile, whose
+  /// `membership.status` is 'ACTIVE' afterwards. Safe to repeat.
+  Future<Json?> activateMembership(String code) async {
+    final r = await _rpc<Object?>('activate_membership', {'p_code': code.trim().toUpperCase()});
     return r == null ? null : asJson(r);
   }
 

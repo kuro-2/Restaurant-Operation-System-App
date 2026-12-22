@@ -1,4 +1,5 @@
 // Reserve: booking under PCD's cover rule against a fake backend.
+import 'package:customer_mobile/pcd/data.dart' show pcdRpc;
 import 'package:customer_mobile/pcd/screens/reserve.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -20,6 +21,9 @@ void main() {
   });
 
   testWidgets('no cover: books straight on OpenTable and says booked only when CONFIRMED', (t) async {
+    final rpc = pcdRpc;
+    addTearDown(() => pcdRpc = rpc);
+    pcdRpc = (fn, p) async => {'total_cents': 0}; // reservation_cover: no cover for this time
     final fake = FakeApi();
     await pumpPcd(t, const ReserveScreen(), fake: fake);
     await openPrime29(t);

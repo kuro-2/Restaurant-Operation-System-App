@@ -291,7 +291,7 @@ class _EventsState extends ConsumerState<PrivateEventsScreen> {
         for (final it in items)
           Semantics(
             selected: it == value,
-            child: Chip2(it, on: it == value, h: 38, size: 13, pad: 14, onTap: () => setState(() {
+            child: Chip2(it, on: it == value, h: 44, size: 13, pad: 14, onTap: () => setState(() {
                   pick(it == value ? null : it);
                   err = null;
                 })),
@@ -438,10 +438,14 @@ class _EventsState extends ConsumerState<PrivateEventsScreen> {
     });
     var ok = false;
     String? reference;
+    // the restaurant the inquiry is for, when the venue is one of ours ('Not sure yet' has none)
+    final chip = rec['venue']!.toLowerCase();
+    final storeId = venues().where((v) => v.storeId != null && chip.isNotEmpty && (chip.startsWith(v.name.toLowerCase()) || v.name.toLowerCase().startsWith(chip))).firstOrNull?.storeId;
     try {
       final out = await pcdRpc('submit_event_inquiry', {
         'p': {
           'brand_id': pcdBrandId,
+          'store_id': ?storeId,
           'occasion': rec['type'],
           'venue': rec['venue'],
           'date': rec['date'],
@@ -458,8 +462,19 @@ class _EventsState extends ConsumerState<PrivateEventsScreen> {
       ok = true;
       if (out is Map && out['reference'] != null) reference = '${out['reference']}';
     } catch (x) {
+      final q = QsrApiException.from(x);
+      // the events team's own answer (a bad email or phone, too many inquiries today): fix it here
+      if (q.code == 'P0001') {
+        if (mounted) {
+          setState(() {
+            sending = false;
+            err = q.friendly;
+          });
+        }
+        return;
+      }
       // not reachable (or not set up yet): the guest sends it by email instead, and we say so
-      debugPrint('Event inquiry not sent online: ${QsrApiException.from(x).friendly}');
+      debugPrint('Event inquiry not sent online: ${q.friendly}');
     }
     if (!mounted) return;
     ref.read(pcdProvider.notifier).edit((d) => d['inquiries'] = [

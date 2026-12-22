@@ -6,6 +6,8 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'reserve_fake_backend_test.dart';
 
+final _eta = pcdEtaRpc;
+String _inHours(int h) => DateTime.now().add(Duration(hours: h)).toUtc().toIso8601String();
 String _soon({int days = 2}) => DateTime.now().add(Duration(days: days)).toUtc().toIso8601String();
 
 Json res(String id, String status, {int deposit = 0, Json extra = const {}}) => {
@@ -22,7 +24,7 @@ Json res(String id, String status, {int deposit = 0, Json extra = const {}}) => 
       ...extra,
     };
 
-Live withRes(List<Json> rs) => Live(userId: 'u1', profile: const {'first_name': 'Rachel'}, reservations: rs);
+Live withRes(List<Json> rs) => Live(userId: 'u1', profile: const {'first_name': 'Rachel', 'membership': activeMembership}, reservations: rs);
 
 void main() {
   setUp(() {
@@ -56,7 +58,8 @@ void main() {
     await t.tap(find.text('MANAGE'));
     await settle(t);
     expect(find.text('Share with your party'), findsOneWidget);
-    expect(find.text('Running late or on your way'), findsOneWidget);
+    // two days out: too early to tell the restaurant you're running late (the server allows it from 3 hours before)
+    expect(find.text('Running late or on your way'), findsNothing);
     await t.tap(find.text('Change time or party'));
     await settle(t);
     expect(find.text('CHANGING YOUR TABLE'), findsOneWidget);
@@ -102,7 +105,9 @@ void main() {
 
   testWidgets('running late tries the restaurant message and falls back to a call', (t) async {
     final fake = FakeApi();
-    final r = res('l1', 'CONFIRMED');
+    pcdEtaRpc = (id, token, minutes) async => throw const QsrApiException('Running-late messages are not set up yet.');
+    addTearDown(() => pcdEtaRpc = _eta);
+    final r = res('l1', 'CONFIRMED', extra: {'start_at': _inHours(1)});
     await pumpPcd(t, const ReserveScreen(), fake: fake, live: withRes([r]));
     await settle(t); // the restaurant directory (phone numbers) loads
     await t.tap(find.text('MANAGE'));

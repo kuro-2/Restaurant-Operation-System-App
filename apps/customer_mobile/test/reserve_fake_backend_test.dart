@@ -2,6 +2,7 @@
 // plus unit tests for the reservation rules in lib/pcd/data.dart. Nothing here touches the network.
 
 import 'package:api_contracts/api_contracts.dart';
+import 'package:brand_kit/brand_kit.dart' show pcdDefaultConfig;
 import 'package:customer_mobile/pcd/data.dart';
 import 'package:customer_mobile/pcd/live.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -68,9 +69,12 @@ class FakeApi implements CustomerApi {
         ],
       });
 
+  final availDates = <DateTime>[];
+
   @override
   Future<Json> availability(String storeId, DateTime date, int party) async {
     calls.add('availability');
+    availDates.add(date);
     if (availabilityDelay > Duration.zero) await Future<void>.delayed(availabilityDelay);
     if (availabilityError != null) throw availabilityError!;
     return {'mode': 'SIMULATED', 'slots': slots, 'deposit_cents_per_guest': depositPerGuest, 'max_party': 10};
@@ -131,7 +135,11 @@ class FakeApi implements CustomerApi {
   }
 
   @override
-  Future<List<Json>> myReservations({String? guestToken}) async => [for (final r in reservations.values) _json(r)];
+  Future<List<Json>> myReservations({String? guestToken}) async => [
+        // a reservation with an `_owner` belongs to that guest session only
+        for (final r in reservations.values)
+          if (r['_owner'] == null || r['_owner'] == guestToken) _json(r),
+      ];
 
   @override
   Future<List<Json>> myOrders({String? guestToken, int limit = 20}) async => const [];
@@ -145,6 +153,19 @@ class FakeApi implements CustomerApi {
   @override
   Future<List<Json>> myVouchers() async => const [];
 
+  /// activate_membership: the codes that work, and what a wrong one answers.
+  final activationCodes = <String>{'CUT2026'};
+  final activateCalls = <String>[];
+  Object? activationError;
+  @override
+  Future<Json?> activateMembership(String code) async {
+    activateCalls.add(code);
+    if (activationError != null) throw activationError!;
+    if (!activationCodes.contains(code.trim().toUpperCase())) throw const QsrApiException('No invitation matches that code for this email.');
+    profile = {...profile, 'membership': {'status': 'ACTIVE', 'since': '2026-12-22'}};
+    return profile;
+  }
+
   @override
   Future<Json?> updateProfile(Json patch) async {
     profilePatches.add(patch);
@@ -152,9 +173,11 @@ class FakeApi implements CustomerApi {
     return profile;
   }
 
+  final cancelTokens = <String?>[];
   @override
   Future<Json> cancelReservation(String id, {String? guestToken, String? reason}) async {
     cancelCalls.add(id);
+    cancelTokens.add(guestToken);
     final r = reservations[id];
     if (r == null) throw const QsrApiException('Reservation not found.');
     r['status'] = 'CANCELLED';
@@ -197,8 +220,12 @@ class FakeApi implements CustomerApi {
   @override
   Future<Json> checkoutLive(String sessionRef, String action) async => throw const QsrApiException('Not in tests.');
 
+  final guestSessions = <Json>[];
   @override
-  Future<Json> createGuestSession({required String name, required String phone, String? email, String? deviceFingerprint}) async => {'token': 'g-token'};
+  Future<Json> createGuestSession({required String name, required String phone, String? email, String? deviceFingerprint}) async {
+    guestSessions.add({'name': name, 'phone': phone, 'email': email});
+    return {'token': guestSessions.length == 1 ? 'g-token' : 'g-token-${guestSessions.length}'};
+  }
 
   // auth
   final authCalls = <String>[];
@@ -219,7 +246,25 @@ class TestLive extends LiveStore {
   Live build() => seed;
 }
 
-const member = Live(userId: 'u1', email: 'rachel@example.com', profile: {'first_name': 'Rachel', 'last_name': 'Moss'});
+/// An active member of The Cut (my_profile.membership.status ACTIVE).
+const activeMembership = {'status': 'ACTIVE', 'since': '2026-01-05'};
+const member = Live(userId: 'u1', email: 'rachel@example.com', profile: {'first_name': 'Rachel', 'last_name': 'Moss', 'membership': activeMembership});
+
+/// Signed in, but the account has no membership (no invitation activated yet).
+const accountOnly = Live(userId: 'u2', email: 'sam@example.com', profile: {'first_name': 'Sam', 'last_name': 'Lee', 'phone': '2485550100', 'membership': {'status': 'NONE'}});
+
+/// The restaurant's settings for one test: app wording (content.strings), content lists and
+/// feature switches on top of the built-in PCD ones. Put back after the test.
+void useConfig({Map<String, String> strings = const {}, Map<String, dynamic> content = const {}, Map<String, dynamic> features = const {}}) {
+  final d = pcdDefaultConfig();
+  final c = asJson(d['content']);
+  brandStore.preview({
+    ...d,
+    'content': {...c, ...content, 'strings': {...asJson(c['strings']), ...strings}},
+    'features': {...asJson(d['features']), ...features},
+  });
+  addTearDown(() => brandStore.preview(null));
+}
 
 /// Pumps [screen] the way the app shows it, against [fake].
 /// With [router], the screen sits at '/' of a GoRouter and any other route shows its path, so

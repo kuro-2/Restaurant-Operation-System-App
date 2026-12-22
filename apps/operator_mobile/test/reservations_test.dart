@@ -53,10 +53,10 @@ void main() {
     await tester.tap(find.textContaining('Ben'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Deposit not paid yet'), findsOneWidget);
-    final seat = tester.widget<ListTile>(find.widgetWithText(ListTile, 'Seated'));
-    expect(seat.enabled, isFalse);
-    await tester.tap(find.widgetWithText(ListTile, 'Seated'));
-    await tester.pumpAndSettle();
+    // PENDING_PAYMENT may only be cancelled (app.rsv_transition_ok): no seat, no table.
+    expect(find.widgetWithText(ListTile, 'Seated'), findsNothing);
+    expect(find.widgetWithText(ListTile, 'Set table'), findsOneWidget);
+    expect(find.widgetWithText(ListTile, 'Cancel booking'), findsOneWidget);
     expect(api.calls, isNot(contains('updateReservation')));
   });
 

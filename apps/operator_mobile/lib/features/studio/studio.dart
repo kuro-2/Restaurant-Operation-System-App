@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../brand.dart';
 import '../../pcd.dart';
+import '../../roles.dart';
 import '../../state.dart';
 import 'branding.dart';
 import 'concierge.dart';
@@ -12,6 +13,7 @@ import 'content.dart';
 import 'holidays.dart';
 import 'integrations.dart';
 import 'kit.dart';
+import 'members.dart';
 import 'offers.dart';
 import 'reservations.dart';
 import 'rewards.dart';
@@ -32,6 +34,7 @@ class StudioScreen extends ConsumerWidget {
       (Icons.toggle_on_outlined, 'Features', featureSummary(cfg), const FeatureStudio(), 'BRAND_HQ_ADMIN'),
       (Icons.support_agent_outlined, 'Concierge', 'What the assistant knows and says', const ConciergeStudio(), 'BRAND_HQ_ADMIN'),
       (Icons.workspace_premium_outlined, 'Rewards', 'Points per dollar, levels, bonuses, rewards', const RewardsStudio(), 'STORE_MANAGER'),
+      (Icons.card_membership_outlined, 'Members', 'Invite guests to The Cut, see who joined', const MembersStudio(), Perm.inviteMember),
       (Icons.local_offer_outlined, 'Offers', 'Deals, promo codes, points boosts', const OffersStudio(), 'STORE_MANAGER'),
       (Icons.hub_outlined, 'Connections', 'Toast, Toast checkout, OpenTable, Guest 360', const IntegrationsStudio(), 'STORE_MANAGER'),
       (Icons.event_seat_outlined, 'Reservations', 'Today\'s bookings from the app, OpenTable and phone', const ReservationsBoard(), 'CURBSIDE_RUNNER'),

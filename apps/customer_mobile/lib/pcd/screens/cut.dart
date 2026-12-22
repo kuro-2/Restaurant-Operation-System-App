@@ -1,19 +1,25 @@
-// The Cut (TheCut.dc.html): the membership. Signed out: the members-only splash, sign in, and
-// joining (create an account, confirm the email code, welcome). Signed in: the member card, points
-// toward the next reward, the level's benefits, rewards to redeem, vouchers, the table card and
-// profile progress. Points, levels and rewards are the restaurant's (PCD Kitchen → Rewards).
+// The Cut (TheCut.dc.html): the membership, by invitation only. Non-members can't open it: they
+// get the members-only splash with Sign In, Discover The Cut and "Invited? Activate it" (create the
+// account with the invited email and the invitation code, confirm the email code, welcome). The
+// server decides who is a member (activate_membership checks the code against the invitation for
+// that email); a signed-in account without an active membership sees the guest view and
+// "Activate with your invitation code". Members: the member card, points toward the next reward,
+// the level's benefits, rewards to redeem, vouchers, the table card and profile progress. Points,
+// levels and rewards are the restaurant's (PCD Kitchen → Rewards).
 import 'dart:math' as math;
 
 import 'package:api_contracts/api_contracts.dart' show QsrApiException;
-import 'package:brand_kit/brand_kit.dart' show hexColor;
+import 'package:brand_kit/brand_kit.dart' show LiveColor, hexColor;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:video_player/video_player.dart';
 
 import '../live.dart';
 import '../state.dart';
 import '../ui.dart';
+import 'guest.dart' show CutDiscover, InvitedLink;
 
 /// True from joining until the new member leaves the welcome screen, so "You Made The Cut"
 /// shows before the member view takes over.
@@ -23,15 +29,59 @@ class CutScreen extends ConsumerWidget {
   const CutScreen({super.key});
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final signedIn = ref.watch(liveProvider.select((s) => s.signedIn));
+    final member = ref.watch(liveProvider.select((s) => s.isMember));
     return ValueListenableBuilder<bool>(
       valueListenable: justJoined,
-      builder: (_, joining, _) => signedIn && !joining ? const _Member() : const CutSignIn(),
+      builder: (_, joining, _) => member && !joining ? const _Member() : const CutSignIn(),
     );
   }
 }
 
 String _err(Object e) => QsrApiException.from(e).friendly;
+
+/// A wash over The Cut's photo and video in the app's own background colour. In dark mode it is
+/// the design's dark scrim; in light mode it is light enough that the dark text reads on it.
+Color cutWash(double darkAlpha, {double light = 0.84}) => C.bg.withValues(alpha: LiveColor.palette.dark ? darkAlpha : math.max(darkAlpha, light));
+
+/// Hairlines and glass edges on The Cut's photo surfaces (white on dark, dark on light).
+Color cutEdge(double a) => C.ink.withValues(alpha: a);
+
+/// What to say when an invitation code doesn't activate the membership.
+String activationError(Object e, String? email) {
+  final m = QsrApiException.from(e).friendly;
+  final low = m.toLowerCase();
+  final who = (email ?? '').isEmpty ? 'this account' : email!;
+  if (low.contains('too many') || low.contains('try again in') || low.contains('rate')) return 'Too many tries. Please wait an hour, then try your code again.';
+  if (low.contains('expired')) return 'That invitation has expired. Ask the restaurant to send you a new one.';
+  if (low.contains('already been used') || low.contains('already used')) return 'That invitation has already been used. If it was you, sign in with the email it was sent to.';
+  if (low.contains('invitation') || low.contains('code') || low.contains('match') || low.contains('not found') || low.contains('invalid')) {
+    return 'That code doesn\'t match an invitation for $who. Check the code, and use the email your invitation was sent to.';
+  }
+  return m;
+}
+
+/// The restaurant's Membership Terms: its terms page (PCD Kitchen → Content, strings
+/// membership_terms_url) or the terms text (membership_terms). Never invented here.
+Future<void> openMembershipTerms(BuildContext context, String club) async {
+  final cfg = brandStore.config;
+  final url = cfg.text('membership_terms_url', '').trim();
+  if (url.startsWith('https://')) {
+    final ok = await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication).catchError((_) => false);
+    if (ok || !context.mounted) return;
+  }
+  final text = cfg.text('membership_terms', '').trim();
+  if (!context.mounted) return;
+  await pcdSheet<void>(
+    context,
+    (c) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      DotTitle('$club Membership Terms', size: 22, h: 1.25),
+      const SizedBox(height: 10),
+      Tx(text.isNotEmpty ? text : 'The full terms aren\'t in the app yet. Ask your server or the restaurant for a copy before you activate.', size: 14, c: C.soft, h: 1.55),
+      const SizedBox(height: 18),
+      Pill('Close', outline: true, onTap: () => Navigator.pop(c)),
+    ]),
+  );
+}
 
 // ---------- Member view ----------
 
@@ -46,7 +96,7 @@ class _Member extends ConsumerWidget {
     final tcOn = s.tableCard;
     final label = l.pointsLabel;
     Widget glass({required Widget child, EdgeInsets pad = const EdgeInsets.all(16)}) =>
-        Glass(r: 18, blur: 16, tint: const Color(0x9E121212), border: const Color(0x24FFFFFF), pad: pad, child: child);
+        Glass(r: 18, blur: 16, tint: cutWash(0.62, light: 0.86), border: cutEdge(0.14), pad: pad, child: child);
 
     // the next reward to aim for: the cheapest one this member can't afford yet
     final rewards = [
@@ -61,13 +111,13 @@ class _Member extends ConsumerWidget {
 
     return Stack(fit: StackFit.expand, children: [
       Pic(A.cutBg),
-      const DecoratedBox(
+      DecoratedBox(
         decoration: BoxDecoration(
           gradient: LinearGradient(
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
-            colors: [Color(0x8C000000), Color(0x40000000), Color(0x73000000), Color(0xD10A0A0A)],
-            stops: [0, 0.3, 0.6, 1],
+            colors: [cutWash(0.55), cutWash(0.25, light: 0.6), cutWash(0.45, light: 0.7), cutWash(0.82, light: 0.9)],
+            stops: const [0, 0.3, 0.6, 1],
           ),
         ),
       ),
@@ -81,7 +131,7 @@ class _Member extends ConsumerWidget {
                 Tx(l.program['name'] as String? ?? 'Members', size: 11, c: C.dim),
               ]),
             ),
-            RoundBtn(icon: Ic.qr, label: 'Scan & Pay', border: const Color(0x4DFFFFFF), fill: const Color(0x73121212), onTap: () => context.push('/wallet')),
+            RoundBtn(icon: Ic.qr, label: 'Scan & Pay', border: cutEdge(0.3), fill: cutWash(0.45, light: 0.7), onTap: () => context.push('/wallet')),
           ]),
           const SizedBox(height: 16),
           // Member card
@@ -90,8 +140,8 @@ class _Member extends ConsumerWidget {
             child: Glass(
               r: 18,
               blur: 16,
-              tint: const Color(0xB30B0B0B),
-              border: const Color(0x2EFFFFFF),
+              tint: cutWash(0.7, light: 0.9),
+              border: cutEdge(0.18),
               pad: EdgeInsets.zero,
               child: SizedBox(
                 height: 150,
@@ -167,9 +217,9 @@ class _Member extends ConsumerWidget {
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               Kicker('Your ${l.tierName} Benefits', c: C.mute),
               const SizedBox(height: 4),
-              for (final (i, p) in l.perks.indexed) KV(p, '✓', pad: 7, last: i == l.perks.length - 1 && l.nextTier == null, line: const Color(0x1FFFFFFF)),
+              for (final (i, p) in l.perks.indexed) KV(p, '✓', pad: 7, last: i == l.perks.length - 1 && l.nextTier == null, line: cutEdge(0.12)),
               if (l.nextTier != null)
-                KV('Next: ${l.nextTier!['name']}', '${pts(l.toNextTier)} $label to go', pad: 7, last: true, line: const Color(0x1FFFFFFF), vColor: C.mute),
+                KV('Next: ${l.nextTier!['name']}', '${pts(l.toNextTier)} $label to go', pad: 7, last: true, line: cutEdge(0.12), vColor: C.mute),
             ]),
           ),
           if (rewards.isNotEmpty) ...[
@@ -195,7 +245,7 @@ class _Member extends ConsumerWidget {
                 for (final v in l.vouchers.where((v) => v['status'] == 'ISSUED'))
                   Container(
                     padding: const EdgeInsets.symmetric(vertical: 9),
-                    decoration: const BoxDecoration(border: Border(top: BorderSide(color: Color(0x1FFFFFFF)))),
+                    decoration: BoxDecoration(border: Border(top: BorderSide(color: cutEdge(0.12)))),
                     child: Row(children: [
                       Expanded(
                         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -233,7 +283,7 @@ class _Member extends ConsumerWidget {
               const SizedBox(height: 12),
               Container(
                 padding: const EdgeInsets.only(top: 6),
-                decoration: const BoxDecoration(border: Border(top: BorderSide(color: Color(0x1FFFFFFF)))),
+                decoration: BoxDecoration(border: Border(top: BorderSide(color: cutEdge(0.12)))),
                 child: SwitchRow(
                   label: 'Set it at my table on my next visit',
                   on: tcOn,
@@ -268,12 +318,10 @@ class _Member extends ConsumerWidget {
           const SizedBox(height: 16),
           Center(
             child: Tap(
-              onTap: () async {
-                await ref.read(liveProvider.notifier).signOut();
-                ref.read(pcdProvider.notifier).signOut();
-              },
+              // the account and everything personal on this phone (details, chat, bags) go together
+              onTap: () => ref.read(liveProvider.notifier).signOut(),
               label: 'Sign out',
-              child: Padding(padding: const EdgeInsets.all(8), child: Tx('Sign out', size: 13, c: C.dim, deco: TextDecoration.underline)),
+              child: SizedBox(height: 44, child: Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: Center(widthFactor: 1, child: Tx('Sign out', size: 13, c: C.dim, deco: TextDecoration.underline)))),
             ),
           ),
         ]),
@@ -335,7 +383,7 @@ class _RewardRowState extends ConsumerState<_RewardRow> {
     final r = widget.r;
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 9),
-      decoration: const BoxDecoration(border: Border(top: BorderSide(color: Color(0x1FFFFFFF)))),
+      decoration: BoxDecoration(border: Border(top: BorderSide(color: cutEdge(0.12)))),
       child: Row(children: [
         if ((r['image_url'] as String?)?.startsWith('https://') == true) ...[Pic(r['image_url'] as String, w: 44, h: 44, r: 10), const SizedBox(width: 10)],
         Expanded(
@@ -344,7 +392,7 @@ class _RewardRowState extends ConsumerState<_RewardRow> {
             Tx('${pts(asIntOr(r['points_cost']))} ${widget.label}', size: 12, c: C.dim),
           ]),
         ),
-        Pill(busy ? '…' : 'Redeem', h: 34, size: 11, w: w7, ls: 1, expand: false, pad: 14, outline: !widget.canAfford, onTap: widget.canAfford && !busy ? _redeem : null),
+        Pill(busy ? '…' : 'Redeem', h: 44, size: 11, w: w7, ls: 1, expand: false, pad: 14, outline: !widget.canAfford, onTap: widget.canAfford && !busy ? _redeem : null),
       ]),
     );
   }
@@ -374,7 +422,7 @@ class _TableCardArt extends StatelessWidget {
               width: 62,
               height: 58,
               clipBehavior: Clip.antiAlias,
-              decoration: BoxDecoration(color: C.black, borderRadius: BorderRadius.circular(4), border: Border.all(color: const Color(0x47FFFFFF))),
+              decoration: BoxDecoration(color: C.black, borderRadius: BorderRadius.circular(4), border: Border.all(color: cutEdge(0.28))),
               child: Stack(children: [
                 const Positioned.fill(child: Stripes(alpha: 0.06, gap: 7)),
                 Center(
@@ -428,12 +476,25 @@ class _CutSignInState extends ConsumerState<CutSignIn> {
   final email = TextEditingController(), pass = TextEditingController();
   final first = TextEditingController(), last = TextEditingController(), phone = TextEditingController();
   final newPass = TextEditingController(), newPass2 = TextEditingController(), code = TextEditingController();
+
+  /// The invitation code (kept while the email code is checked).
+  final invite = TextEditingController();
   VideoPlayerController? vc;
+  bool _videoAsked = false;
 
   @override
-  void initState() {
-    super.initState();
-    _video();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Reduce Motion: the poster stays, the steak video never plays
+    final still = MediaQuery.disableAnimationsOf(context);
+    if (still) {
+      vc?.pause();
+    } else if (!_videoAsked) {
+      _videoAsked = true;
+      _video();
+    } else {
+      vc?.play();
+    }
   }
 
   Future<void> _video() async {
@@ -442,7 +503,7 @@ class _CutSignInState extends ConsumerState<CutSignIn> {
       await c.initialize();
       await c.setVolume(0);
       await c.setLooping(true);
-      await c.play();
+      if (mounted && !MediaQuery.disableAnimationsOf(context)) await c.play();
     } catch (_) {
       return;
     }
@@ -456,7 +517,7 @@ class _CutSignInState extends ConsumerState<CutSignIn> {
   @override
   void dispose() {
     vc?.dispose();
-    for (final c in [email, pass, first, last, phone, newPass, newPass2, code]) {
+    for (final c in [email, pass, first, last, phone, newPass, newPass2, code, invite]) {
       c.dispose();
     }
     super.dispose();
@@ -467,7 +528,7 @@ class _CutSignInState extends ConsumerState<CutSignIn> {
         error = null;
       });
 
-  Future<void> _run(Future<void> Function() f, {VoidCallback? onError}) async {
+  Future<void> _run(Future<void> Function() f, {VoidCallback? onError, String Function(Object e)? explain}) async {
     if (busy) return;
     FocusScope.of(context).unfocus();
     setState(() {
@@ -478,7 +539,7 @@ class _CutSignInState extends ConsumerState<CutSignIn> {
       await f();
     } catch (e) {
       onError?.call();
-      if (mounted) setState(() => error = _err(e));
+      if (mounted) setState(() => error = explain != null ? explain(e) : _err(e));
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -490,16 +551,38 @@ class _CutSignInState extends ConsumerState<CutSignIn> {
         if (!email.text.contains('@') || pass.text.isEmpty) throw const QsrApiException('Enter your email and password.');
         await ref.read(liveProvider.notifier).signIn(email.text.trim(), pass.text);
         _signedIn();
-        if (mounted) _go('splash');
+        // a member goes straight to The Cut; an account without a membership is asked for its code
+        if (mounted) _go(ref.read(liveProvider).isMember ? 'splash' : 'invite');
       });
 
+  String _inviteCode() => invite.text.trim().toUpperCase().replaceAll(RegExp(r'\s'), '');
+
+  /// Activates the membership with the invitation code. On success the welcome shows; otherwise
+  /// the account stays as it is (signed in, no membership) on the code step with the reason.
+  Future<void> _activate() async {
+    final c = _inviteCode();
+    if (c.length < 4) throw const QsrApiException('Enter the invitation code from your invitation.');
+    justJoined.value = true;
+    try {
+      final ok = await ref.read(liveProvider.notifier).activateMembership(c);
+      if (!ok) throw const QsrApiException('That code doesn\'t match an invitation.');
+    } catch (_) {
+      justJoined.value = false;
+      if (mounted && step != 'invite') setState(() => step = 'invite');
+      rethrow;
+    }
+    if (mounted) _go('welcome');
+  }
+
+  String _explainActivation(Object e) => activationError(e, ref.read(liveProvider).email ?? email.text.trim());
+
   Future<void> _join() => _run(() async {
+        if (_inviteCode().length < 4) throw const QsrApiException('Enter the invitation code from your invitation.');
         if (first.text.trim().isEmpty) throw const QsrApiException('Enter your first name.');
-        if (!email.text.contains('@')) throw const QsrApiException('Enter your email.');
+        if (!email.text.contains('@')) throw const QsrApiException('Enter the email your invitation was sent to.');
         if (newPass.text.length < 8) throw const QsrApiException('Use at least 8 characters for your password.');
         if (newPass.text != newPass2.text) throw const QsrApiException('The passwords don\'t match.');
-        if (!agree) throw const QsrApiException('Please agree to the Membership Terms to join.');
-        justJoined.value = true;
+        if (!agree) throw const QsrApiException('Please agree to the Membership Terms to activate your membership.');
         final ready = await ref.read(liveProvider.notifier).signUp(
               email: email.text.trim(),
               password: newPass.text,
@@ -508,21 +591,26 @@ class _CutSignInState extends ConsumerState<CutSignIn> {
               phone: phone.text.trim(),
             );
         if (!mounted) return;
-        if (ready) {
-          _signedIn();
-          _go('welcome');
-        } else {
-          justJoined.value = false;
+        if (!ready) {
           _go('code');
+          return;
         }
-      }, onError: () => justJoined.value = false);
+        _signedIn();
+        await _activate();
+      }, explain: _explainActivationOrAccount);
+
+  /// Account errors (email taken, weak password) read as they are; invitation errors get the
+  /// invitation wording.
+  String _explainActivationOrAccount(Object e) => ref.read(liveProvider).signedIn ? _explainActivation(e) : _err(e);
 
   Future<void> _verify() => _run(() async {
-        justJoined.value = true;
         await ref.read(liveProvider.notifier).verifyEmail(email.text.trim(), code.text.trim(), first: first.text.trim(), last: last.text.trim(), phone: phone.text.trim());
         _signedIn();
-        if (mounted) _go('welcome');
-      }, onError: () => justJoined.value = false);
+        await _activate();
+      }, explain: _explainActivationOrAccount);
+
+  /// A signed-in account without a membership activates it with the code.
+  Future<void> _activateSignedIn() => _run(_activate, explain: _explainActivation);
 
   /// Emails a 6-digit reset code (works on phones: no link to open).
   Future<void> _forgot() => _run(() async {
@@ -542,29 +630,51 @@ class _CutSignInState extends ConsumerState<CutSignIn> {
         await ref.read(liveProvider.notifier).signIn(email.text.trim(), newPass.text);
         _signedIn();
         if (mounted) toast(context, 'Password updated. You\'re signed in.');
+        if (mounted && !ref.read(liveProvider).isMember) _go('invite');
       });
 
   Widget _input(TextEditingController? c, String hint, {bool obscure = false, double? ls, TextInputType? kb, Iterable<String>? af}) => Field(
         controller: c,
         hint: hint,
         obscure: obscure,
-        fill: const Color(0xB8171717),
+        fill: C.card.withValues(alpha: 0.72),
         ls: ls,
         keyboard: kb,
         autofill: af,
       );
 
-  Widget _back(VoidCallback onTap) => Align(alignment: Alignment.centerLeft, child: BackBtn(size: 40, onTap: onTap));
+  Widget _back(VoidCallback onTap) => Align(alignment: Alignment.centerLeft, child: BackBtn(onTap: onTap));
 
   Widget _error() => error == null
       ? const SizedBox.shrink()
-      : Padding(padding: const EdgeInsets.only(top: 12), child: Semantics(liveRegion: true, child: Tx(error!, size: 13, c: C.red, align: TextAlign.center)));
+      : Padding(padding: const EdgeInsets.only(top: 12), child: Semantics(liveRegion: true, child: Tx(error!, size: 13, c: C.red, align: TextAlign.center, h: 1.45)));
+
+  /// "Can't find it? Send it again" with a full-size target.
+  Widget _resend(VoidCallback? onTap, String label) => Tap(
+        onTap: onTap,
+        label: label,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 44),
+          child: Center(
+            widthFactor: 1,
+            heightFactor: 1,
+            child: Text.rich(TextSpan(children: [
+              TextSpan(text: 'Can\'t find it? ', style: ts(13, c: C.mute)),
+              TextSpan(text: 'Send it again', style: ts(13, w: w6, deco: TextDecoration.underline)),
+            ])),
+          ),
+        ),
+      );
+
+  Widget _codeField() => _input(invite, 'Invitation code', ls: 3, kb: TextInputType.visiblePassword);
 
   @override
   Widget build(BuildContext context) {
     final top = topPad(context) + 4;
     final cfg = brandStore.config;
     final club = cfg.text('membership_name', 'The Cut');
+    final l = ref.watch(liveProvider);
+    final still = MediaQuery.disableAnimationsOf(context);
     Widget page;
     switch (step) {
       case 'form':
@@ -593,13 +703,7 @@ class _CutSignInState extends ConsumerState<CutSignIn> {
               const SizedBox(height: 14),
               Pill(busy ? 'Signing in…' : 'Sign In', onTap: busy ? null : _signIn),
               const SizedBox(height: 14),
-              Tap(
-                onTap: () => _go('join'),
-                child: Text.rich(TextSpan(children: [
-                  TextSpan(text: 'New here? ', style: ts(14, c: C.mute)),
-                  TextSpan(text: 'Join $club', style: ts(14, w: w6, deco: TextDecoration.underline)),
-                ])),
-              ),
+              InvitedLink(onTap: () => _go('join'), size: 14),
             ]),
           ),
         );
@@ -612,16 +716,18 @@ class _CutSignInState extends ConsumerState<CutSignIn> {
             const SizedBox(height: 10),
             Center(child: Pic(A.cutLogo, w: 160, fit: BoxFit.contain)),
             const SizedBox(height: 10),
-            Tx('Join $club.', size: 22, w: w6, align: TextAlign.center),
+            Tx('Activate your invitation.', size: 22, w: w6, align: TextAlign.center),
             const SizedBox(height: 8),
             Tx(
-              'Earn ${ref.watch(liveProvider).earnRate} point for every \$1 at every Prime Concepts Detroit restaurant, and use them on your orders, tables and rewards.',
+              'Enter the code from your invitation and use the email it was sent to. Members earn ${l.earnRate} ${l.earnRate == 1 ? 'point' : l.pointsLabel} for every \$1 at every Prime Concepts Detroit restaurant, and use them on orders, tables and rewards.',
               size: 14,
               c: C.mute,
               h: 1.5,
               align: TextAlign.center,
             ),
             const SizedBox(height: 18),
+            _codeField(),
+            const SizedBox(height: 12),
             AutofillGroup(
               child: Column(children: [
                 Row(children: [
@@ -630,7 +736,7 @@ class _CutSignInState extends ConsumerState<CutSignIn> {
                   Expanded(child: _input(last, 'Last name', af: const [AutofillHints.familyName])),
                 ]),
                 const SizedBox(height: 12),
-                _input(email, 'Email', kb: TextInputType.emailAddress, af: const [AutofillHints.email]),
+                _input(email, 'Email your invitation came to', kb: TextInputType.emailAddress, af: const [AutofillHints.email]),
                 const SizedBox(height: 12),
                 _input(phone, 'Mobile (optional)', kb: TextInputType.phone, af: const [AutofillHints.telephoneNumberNational]),
                 const SizedBox(height: 12),
@@ -645,29 +751,74 @@ class _CutSignInState extends ConsumerState<CutSignIn> {
               child: Tap(
                 onTap: () => setState(() => agree = !agree),
                 label: 'I agree to the $club Membership Terms',
-                child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Container(
-                    width: 20,
-                    height: 20,
-                    margin: const EdgeInsets.only(top: 1),
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(color: agree ? C.ink : Colors.transparent, borderRadius: BorderRadius.circular(5), border: Border.all(color: agree ? C.ink : C.faint, width: 1.5)),
-                    child: agree ? Tx('✓', size: 13, w: w7, c: C.bg, h: 1) : null,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 44),
+                  child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Container(
+                      width: 20,
+                      height: 20,
+                      margin: const EdgeInsets.only(top: 1),
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(color: agree ? C.ink : Colors.transparent, borderRadius: BorderRadius.circular(5), border: Border.all(color: agree ? C.ink : C.faint, width: 1.5)),
+                      child: agree ? Tx('✓', size: 13, w: w7, c: C.bg, h: 1) : null,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(child: Tx('I agree to the $club Membership Terms. Prime Concepts Detroit may change or end the program at any time.', size: 12, c: C.soft, h: 1.5)),
+                  ]),
+                ),
+              ),
+            ),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Tap(
+                onTap: () => openMembershipTerms(context, club),
+                label: 'Read the $club Membership Terms',
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 44),
+                  child: Padding(
+                    padding: const EdgeInsets.only(left: 30),
+                    child: Center(widthFactor: 1, heightFactor: 1, child: Tx('Read the Membership Terms', size: 12, w: w6, c: C.soft, deco: TextDecoration.underline)),
                   ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text.rich(TextSpan(style: ts(12, c: C.soft, h: 1.5), children: [
-                      TextSpan(text: 'I agree to the $club '),
-                      TextSpan(text: 'Membership Terms', style: ts(12, c: C.soft, h: 1.5, deco: TextDecoration.underline)),
-                      const TextSpan(text: '. Prime Concepts Detroit may change or end the program at any time.'),
-                    ])),
-                  ),
-                ]),
+                ),
               ),
             ),
             _error(),
             const SizedBox(height: 16),
-            Pill(busy ? 'Creating your account…' : 'Join', onTap: busy ? null : _join),
+            Pill(busy ? 'Activating…' : 'Activate', onTap: busy ? null : _join),
+          ],
+        );
+      case 'invite':
+        // signed in, not a member: the invitation code is the only way in
+        page = ListView(
+          key: const ValueKey('invite'),
+          padding: EdgeInsets.fromLTRB(22, top, 22, 34),
+          children: [
+            _back(() => _go('splash')),
+            const SizedBox(height: 10),
+            Center(child: Pic(A.cutLogo, w: 160, fit: BoxFit.contain)),
+            const SizedBox(height: 10),
+            Tx('Activate your invitation.', size: 22, w: w6, align: TextAlign.center),
+            const SizedBox(height: 8),
+            Tx(
+              '$club is by invitation only. Enter the code from your invitation. It must have been sent to ${l.email ?? 'the email you signed in with'}.',
+              size: 14,
+              c: C.mute,
+              h: 1.5,
+              align: TextAlign.center,
+            ),
+            const SizedBox(height: 18),
+            _codeField(),
+            _error(),
+            const SizedBox(height: 16),
+            Pill(busy ? 'Activating…' : 'Activate', onTap: busy ? null : _activateSignedIn),
+            const SizedBox(height: 6),
+            Center(
+              child: Tap(
+                onTap: () => openMembershipTerms(context, club),
+                label: 'Read the $club Membership Terms',
+                child: SizedBox(height: 44, child: Center(widthFactor: 1, child: Tx('Read the Membership Terms', size: 13, c: C.mute, deco: TextDecoration.underline))),
+              ),
+            ),
           ],
         );
       case 'code':
@@ -682,7 +833,7 @@ class _CutSignInState extends ConsumerState<CutSignIn> {
                 const SizedBox(height: 10),
                 Tx('Check your email.', size: 22, w: w6),
                 const SizedBox(height: 10),
-                Tx('We sent a 6-digit code to ${email.text.trim()}. Enter it to finish joining.', size: 14, c: C.mute, h: 1.5, align: TextAlign.center),
+                Tx('We sent a 6-digit code to ${email.text.trim()}. Enter it to finish activating.', size: 14, c: C.mute, h: 1.5, align: TextAlign.center),
               ]),
             ),
             _input(code, '6-digit code', ls: 6, kb: TextInputType.number, af: const [AutofillHints.oneTimeCode]),
@@ -690,15 +841,12 @@ class _CutSignInState extends ConsumerState<CutSignIn> {
             const SizedBox(height: 14),
             Pill(busy ? 'Checking…' : 'Continue', onTap: busy ? null : _verify),
             const SizedBox(height: 14),
-            Tap(
-              onTap: () => _run(() async {
+            _resend(
+              () => _run(() async {
                 await api.resendCode(email.text.trim());
                 if (mounted) toast(this.context, 'Code sent again.');
               }),
-              child: Text.rich(TextSpan(children: [
-                TextSpan(text: 'Can\'t find it? ', style: ts(13, c: C.mute)),
-                TextSpan(text: 'Send it again', style: ts(13, w: w6, deco: TextDecoration.underline)),
-              ])),
+              'Send the code again',
             ),
             const SizedBox(height: 10),
             Tap(
@@ -733,19 +881,17 @@ class _CutSignInState extends ConsumerState<CutSignIn> {
               const SizedBox(height: 14),
               Pill(busy ? 'Saving…' : 'Set New Password', onTap: busy ? null : _reset),
               const SizedBox(height: 14),
-              Tap(
-                onTap: busy ? null : _forgot,
-                label: 'Send the code again',
-                child: Text.rich(TextSpan(children: [
-                  TextSpan(text: 'Can\'t find it? ', style: ts(13, c: C.mute)),
-                  TextSpan(text: 'Send it again', style: ts(13, w: w6, deco: TextDecoration.underline)),
-                ])),
-              ),
+              _resend(busy ? null : _forgot, 'Send the code again'),
             ]),
           ),
         );
+      case 'discover':
+        page = ColoredBox(
+          key: const ValueKey('discover'),
+          color: C.black,
+          child: CutDiscover(onBack: () => _go('splash'), onLogIn: () => _go(l.signedIn ? 'invite' : 'form'), onActivate: () => _go(l.signedIn ? 'invite' : 'join'), signedIn: l.signedIn),
+        );
       case 'welcome':
-        final l = ref.watch(liveProvider);
         page = Padding(
           key: const ValueKey('welcome'),
           padding: EdgeInsets.fromLTRB(22, top + 10, 22, 34),
@@ -799,18 +945,31 @@ class _CutSignInState extends ConsumerState<CutSignIn> {
                 Semantics(label: club, image: true, child: Pic(A.cutLogo, w: 270, fit: BoxFit.contain)),
                 const SizedBox(height: 14),
                 Tx('Members only', size: 22),
+                if (l.signedIn) ...[
+                  const SizedBox(height: 10),
+                  Tx('You\'re signed in${l.email == null ? '' : ' as ${l.email}'}. $club is by invitation only.', size: 14, c: C.mute, h: 1.5, align: TextAlign.center),
+                ],
               ]),
             ),
-            Pill('Sign In', onTap: () => _go('form')),
-            const SizedBox(height: 18),
-            Tap(
-              onTap: () => _go('join'),
-              label: 'Join $club',
-              child: Text.rich(TextSpan(children: [
-                TextSpan(text: 'New here? ', style: ts(17, c: C.mute)),
-                TextSpan(text: 'Join $club', style: ts(17, w: w6, c: C.red)),
-              ])),
-            ),
+            if (l.signedIn) ...[
+              Pill('Activate with your invitation code', onTap: () => _go('invite')),
+              const SizedBox(height: 12),
+              Pill('Discover $club', outline: true, onTap: () => _go('discover')),
+              const SizedBox(height: 4),
+              Center(
+                child: Tap(
+                  onTap: () => ref.read(liveProvider.notifier).signOut(),
+                  label: 'Sign out',
+                  child: SizedBox(height: 44, child: Center(widthFactor: 1, child: Tx('Sign out', size: 13, c: C.mute, deco: TextDecoration.underline))),
+                ),
+              ),
+            ] else ...[
+              Pill('Sign In', onTap: () => _go('form')),
+              const SizedBox(height: 12),
+              Pill('Discover $club', outline: true, onTap: () => _go('discover')),
+              const SizedBox(height: 12),
+              InvitedLink(onTap: () => _go('join')),
+            ],
           ]),
         );
     }
@@ -824,10 +983,10 @@ class _CutSignInState extends ConsumerState<CutSignIn> {
         color: C.black,
         child: Stack(fit: StackFit.expand, children: [
           Pic(A.steakPoster),
-          if (vc != null)
+          if (vc != null && !still)
             FittedBox(fit: BoxFit.cover, clipBehavior: Clip.hardEdge, child: SizedBox(width: vc!.value.size.width, height: vc!.value.size.height, child: VideoPlayer(vc!))),
           const ClipRect(child: Frosted()),
-          AnimatedSwitcher(duration: const Duration(milliseconds: 240), child: page),
+          AnimatedSwitcher(duration: still ? Duration.zero : const Duration(milliseconds: 240), child: page),
         ]),
       ),
     );
@@ -847,9 +1006,9 @@ class Frosted extends StatelessWidget {
         pad: EdgeInsets.zero,
         child: Stack(fit: StackFit.expand, children: [
           CustomPaint(painter: _Ribs()),
-          const DecoratedBox(
+          DecoratedBox(
             decoration: BoxDecoration(
-              gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0x40000000), Color(0x59000000), Color(0xBF000000)], stops: [0, 0.6, 1]),
+              gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [cutWash(0.25, light: 0.8), cutWash(0.35, light: 0.84), cutWash(0.75, light: 0.92)], stops: const [0, 0.6, 1]),
             ),
           ),
         ]),

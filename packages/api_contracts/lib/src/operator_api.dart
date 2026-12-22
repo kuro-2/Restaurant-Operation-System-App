@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -40,8 +41,14 @@ class OperatorApi {
   Future<List<Json>> bootstrap() async => asJsonList(await _rpc<Object?>('operator_bootstrap'));
 
   Future<Json> dashboard(String storeId) => _obj('op_dashboard', {'p_store_id': storeId});
-  Future<List<Json>> orders(String storeId, {String scope = 'ACTIVE', int limit = 60}) async =>
-      asJsonList(await _rpc<Object?>('op_orders', {'p_store_id': storeId, 'p_scope': scope, 'p_limit': limit}));
+  /// The most op_orders sends at once (the board asks for all of it).
+  static const activeOrdersLimit = 200;
+
+  /// op_orders. ACTIVE comes most urgent first (promised time, then placed time). The result is an
+  /// [OrderPage]: a list of orders that also says whether the server held more back. Totals and
+  /// payment amounts are null below store manager.
+  Future<List<Json>> orders(String storeId, {String scope = 'ACTIVE', int limit = activeOrdersLimit}) async =>
+      OrderPage.parse(await _rpc<Object?>('op_orders', {'p_store_id': storeId, 'p_scope': scope, 'p_limit': limit, 'p_envelope': true}), limit: limit);
   Future<Json> order(String orderId) => _obj('get_order', {'p_order_id': orderId});
   Future<Json> advance(String orderId, String toStatus, {String? note}) =>
       _obj('op_advance_order', {'p_order_id': orderId, 'p_to_status': toStatus, 'p_note': note});
@@ -52,6 +59,9 @@ class OperatorApi {
         'p_snooze_minutes': snoozeMinutes,
         'p_busy_extra': busyExtra,
       });
+  /// What the rush controls and capacity form start from (kitchen staff and up): `{is_open, snooze_until,
+  /// busy_extra_minutes, max_orders_per_slot, max_points_per_slot, curbside_only, accepting, closes_next_day}`.
+  Future<Json> readStoreControls(String storeId) => _obj('op_store_controls', {'p_store_id': storeId});
   Future<Json> setCapacity(String storeId, int maxOrders, int maxPoints, {bool curbsideOnly = false}) => _obj('op_set_capacity', {
         'p_store_id': storeId,
         'p_max_orders': maxOrders,
@@ -146,7 +156,15 @@ class OperatorApi {
         'p_amount_cents': amountCents,
         'p_note': note,
       });
-  Future<Json> markToastRefundDone(String refundId) => _obj('op_mark_toast_refund_done', {'p_refund_id': refundId});
+  /// Staff finished a refund by hand in Toast. [reference] (optional) is Toast's refund or check number.
+  Future<Json> markToastRefundDone(String refundId, {String? reference}) => _obj('op_mark_toast_refund_done', {
+        'p_refund_id': refundId,
+        'p_reference': (reference ?? '').trim().isEmpty ? null : reference!.trim(),
+      });
+
+  /// Payments that need a person (shift lead and up): `{refunds_to_finish[], late_payments[],
+  /// amount_mismatches[], awaiting_payment}`.
+  Future<Json> paymentIssues(String storeId) => _obj('op_payment_issues', {'p_store_id': storeId});
 
   Future<Json> posStatus(String storeId) => _obj('op_pos_status', {'p_store_id': storeId});
   Future<Json> posSettings(String storeId, Json patch) => _obj('op_pos_settings', {'p_store_id': storeId, 'p_patch': patch});
@@ -253,16 +271,71 @@ class OperatorApi {
   Future<Json> setIntegrationSecret(String brandId, String? storeId, String provider, String key, String value) => _obj('op_set_integration_secret',
       {'p_brand_id': brandId, 'p_store_id': storeId, 'p_provider': provider, 'p_key': key, 'p_value': value});
   Future<Json> syncToastMenu(String storeId) => _obj('op_sync_toast_menu', {'p_store_id': storeId});
+  /// `{ok, skipped, queued, message}`: [message] is a plain sentence to show staff as it is.
   Future<Json> syncOpenTable(String storeId) => _obj('op_sync_opentable', {'p_store_id': storeId});
   Future<Json> guest360Backfill(String brandId) => _obj('op_guest360_backfill', {'p_brand_id': brandId});
   Future<Json> guest360PushNow(String brandId) => _obj('op_guest360_push_now', {'p_brand_id': brandId});
 
   // ---------- reservations ----------
+  /// One or more days of the book. With no [from] the server picks the store's current business
+  /// day (4 AM to 4 AM in the store's timezone); the result says which `date` and `timezone`.
   Future<Json> reservations(String storeId, {DateTime? from, int days = 1}) => _obj('op_reservations', {
         'p_store_id': storeId,
         'p_from': from == null ? null : '${from.year.toString().padLeft(4, '0')}-${from.month.toString().padLeft(2, '0')}-${from.day.toString().padLeft(2, '0')}',
         'p_days': days,
       });
+  /// The booking after the change, with `sent_to_opentable` true only when OpenTable was written to.
   Future<Json> updateReservation(String reservationId, Json patch) => _obj('op_update_reservation', {'p_reservation_id': reservationId, 'p_patch': patch});
 
+  // ---------- The Cut: invitation-only membership ----------
+  /// Invites a guest to The Cut (store manager and up). Returns `{code, expires_at}`; the code is
+  /// never shown again, so hand it over straight away.
+  Future<Json> inviteMember(String brandId, String email, {String? name}) => _obj('op_invite_member', {
+        'p_brand_id': brandId,
+        'p_email': email.trim().toLowerCase(),
+        'p_name': (name ?? '').trim().isEmpty ? null : name!.trim(),
+      });
+
+  /// Invitations sent for this brand (store manager and up), newest first. Codes are not included.
+  Future<List<Json>> memberInvitations(String brandId) async {
+    final r = await _rpc<Object?>('op_member_invitations', {'p_brand_id': brandId});
+    if (r is Map) return asJsonList(r['invitations'] ?? r['items']);
+    return asJsonList(r);
+  }
+
+  /// Staff phone / walk-in booking (shift lead and up). [booking] = {name, phone, email?, party_size,
+  /// start_at, source 'PHONE'|'WALK_IN', notes?, table_label?}. Never charges a cover.
+  Future<Json> createReservation(String storeId, Json booking) => _obj('op_create_reservation', {'p_store_id': storeId, 'p': booking});
+
+  /// Private-event inquiries from the guest app (shift lead and up), newest first.
+  Future<List<Json>> eventInquiries(String brandId, {String? storeId, String? status}) async {
+    final r = await _rpc<Object?>('op_event_inquiries', {'p_brand_id': brandId, 'p_store_id': storeId, 'p_status': status});
+    if (r is Map) return asJsonList(r['inquiries'] ?? r['items']);
+    return asJsonList(r);
+  }
+
+  /// Moves an inquiry on: NEW → CONTACTED → BOOKED / CLOSED, with an optional staff note.
+  Future<Json> updateEventInquiry(String id, String status, {String? note}) => _obj('op_update_event_inquiry', {
+        'p_id': id,
+        'p_status': status,
+        'p_note': (note ?? '').trim().isEmpty ? null : note!.trim(),
+      });
+
+}
+
+/// One page of op_orders: the orders, plus whether the server held more back. The server sends
+/// either a bare list (older) or `{orders, has_more}`; a bare list that fills the limit counts as
+/// possibly more.
+class OrderPage extends UnmodifiableListView<Json> {
+  OrderPage(super.source, {this.hasMore = false});
+  final bool hasMore;
+
+  static OrderPage parse(Object? r, {required int limit}) {
+    if (r is Map) {
+      final list = asJsonList(r['orders'] ?? r['items']);
+      return OrderPage(list, hasMore: r['has_more'] == true);
+    }
+    final list = asJsonList(r);
+    return OrderPage(list, hasMore: list.length >= limit);
+  }
 }

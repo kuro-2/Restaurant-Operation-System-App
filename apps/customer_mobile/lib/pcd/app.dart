@@ -19,7 +19,6 @@ import 'screens/reserve.dart';
 import 'screens/social.dart';
 import 'screens/wallet.dart';
 import 'live.dart';
-import 'state.dart';
 import 'ui.dart';
 
 final _rootKey = GlobalKey<NavigatorState>();
@@ -44,12 +43,14 @@ CustomTransitionPage<void> _slide(GoRouterState s, Widget child) => CustomTransi
       ),
     );
 
-/// Picks the guest version of a screen when Jordan (a PCD guest, not a Cut member) is signed in.
+/// Members (an ACTIVE membership of The Cut) get the member screen; everyone else, signed in or
+/// not, gets the guest version (the design's GuestWallet / GuestProfile). The Cut itself shows its
+/// sign-in, or the invitation code, to non-members.
 class _ByWho extends ConsumerWidget {
   const _ByWho({required this.member, required this.guest});
   final Widget member, guest;
   @override
-  Widget build(BuildContext context, WidgetRef ref) => ref.watch(pcdProvider.select((s) => s.guest)) ? guest : member;
+  Widget build(BuildContext context, WidgetRef ref) => ref.watch(liveProvider.select((l) => l.isMember)) ? member : guest;
 }
 
 final pcdRouter = GoRouter(
@@ -65,7 +66,8 @@ final pcdRouter = GoRouter(
         GoRoute(path: '/reserve/mine', pageBuilder: (_, s) => _slide(s, const MyReservationsScreen())),
         GoRoute(path: '/order', pageBuilder: (_, s) => _fade(s, OrderScreen(key: ValueKey(s.uri.query), storeId: s.uri.queryParameters['store'], start: s.uri.queryParameters['track'] == '1' ? 'track' : null))),
         GoRoute(path: '/edit', pageBuilder: (_, s) => _fade(s, const EditScreen())),
-        GoRoute(path: '/cut', pageBuilder: (_, s) => _fade(s, const _ByWho(member: CutScreen(), guest: GuestCutScreen()))),
+        // non-members can't open The Cut: they get its sign-in ("Invited? Activate it")
+        GoRoute(path: '/cut', pageBuilder: (_, s) => _fade(s, const CutScreen())),
         GoRoute(path: '/wallet', pageBuilder: (_, s) => _slide(s, const _ByWho(member: WalletScreen(), guest: GuestWalletScreen()))),
         GoRoute(path: '/family', pageBuilder: (_, s) => _slide(s, const _ByWho(member: FamilyScreen(), guest: GuestProfileScreen()))),
         GoRoute(path: '/events', pageBuilder: (_, s) => _slide(s, PrivateEventsScreen(key: ValueKey(s.uri.toString()), note: s.uri.queryParameters['note']))),
@@ -104,8 +106,8 @@ class NavBar extends ConsumerWidget {
   final int? current;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    ref.watch(liveProvider.select((l) => l.signedIn)); // starts the account connection
-    final member = !ref.watch(pcdProvider.select((s) => s.guest)); // the design hides the diamond only for guests
+    // starts the account connection; the design shows the diamond to members only
+    final member = ref.watch(liveProvider.select((l) => l.isMember));
     final bottom = MediaQuery.viewPaddingOf(context).bottom;
     Widget item(int k, String label, Widget icon, String to) {
       final on = current == k;

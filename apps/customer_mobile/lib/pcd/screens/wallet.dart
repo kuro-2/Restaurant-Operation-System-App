@@ -70,7 +70,8 @@ class PayMethod {
 }
 
 List<PayMethod> payMethods(PcdState s) {
-  final mine = s.list('giftCards').where((g) => (g['to'] ?? '') == '').toList();
+  // the sample gift cards exist only in the demo build
+  final mine = demoPay ? s.list('giftCards').where((g) => (g['to'] ?? '') == '').toList() : const <Map<String, dynamic>>[];
   return [
     const PayMethod('apple', 'Pay', C.ink, Colors.black, 'Apple Pay', 'Face ID'),
     const PayMethod('visa', 'VISA', Color(0xFF1A1F71), C.white, 'Visa ···· 4821', 'Expires 08/28'),
@@ -206,7 +207,9 @@ class _WalletState extends ConsumerState<WalletScreen> {
   @override
   Widget build(BuildContext context) {
     final s = ref.watch(pcdProvider);
-    final gcs = s.list('giftCards');
+    // Gift cards shown to a real guest come from their account only (profile.gift_cards); the
+    // design's sample cards live in the demo build.
+    final gcs = demoPay ? s.list('giftCards') : const <Map<String, dynamic>>[];
     final mine = gcs.where((g) => (g['to'] ?? '') == '').toList();
     final sent = gcs.where((g) => (g['to'] ?? '') != '').toList();
     final l = ref.watch(liveProvider);
@@ -336,7 +339,8 @@ class _WalletState extends ConsumerState<WalletScreen> {
                 fit: BoxFit.scaleDown,
                 child: TweenAnimationBuilder<double>(
                   tween: Tween(end: back ? math.pi : 0),
-                  duration: const Duration(milliseconds: 700),
+                  // Reduce Motion: the card turns over at once, no 3D flip
+                  duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 700),
                   curve: const Cubic(.2, .7, .2, 1),
                   builder: (_, a, _) => Transform(
                     alignment: Alignment.center,
@@ -494,7 +498,7 @@ class _WalletState extends ConsumerState<WalletScreen> {
                 ],
               ),
             ),
-            if (mine.isEmpty) ...[
+            if (mine.isEmpty && realCards.isEmpty && giftCardUrl() != null) ...[
               const SizedBox(height: 10),
               Tap(
                 onTap: () => context.go('/order'),
@@ -595,7 +599,7 @@ class _WalletState extends ConsumerState<WalletScreen> {
       children: [
         Row(
           children: [
-            BackBtn(size: 40, onTap: () => setState(() => card = null)),
+            BackBtn(onTap: () => setState(() => card = null)),
             const SizedBox(width: 12),
             const DotTitle('PCD Gift Card', size: 22),
           ],
@@ -819,7 +823,7 @@ class _WalletState extends ConsumerState<WalletScreen> {
               children: [
                 Row(
                   children: [
-                    BackBtn(size: 40, onTap: () => setState(() => scan = 'cam')),
+                    BackBtn(onTap: () => setState(() => scan = 'cam')),
                     const SizedBox(width: 12),
                     Expanded(
                       child: Column(

@@ -91,9 +91,10 @@ class _SocialState extends ConsumerState<SocialRsvpScreen> {
   Future<void> _release(Json r) async {
     setState(() => busy = true);
     try {
-      await ref.read(liveProvider.notifier).cancelReservation('${r['id']}');
+      final out = await ref.read(liveProvider.notifier).cancelReservation('${r['id']}');
       if (!mounted) return;
-      toast(context, 'Your spot is released. Thank you for letting us know.');
+      final money = '${out['message'] ?? ''}'.trim();
+      toast(context, 'Your spot is released. Thank you for letting us know.${money.isEmpty ? '' : ' $money'}');
       setState(() => step = 0);
     } catch (x) {
       if (mounted) toast(context, QsrApiException.from(x).friendly);
@@ -109,7 +110,7 @@ class _SocialState extends ConsumerState<SocialRsvpScreen> {
   @override
   Widget build(BuildContext context) {
     final l = ref.watch(liveProvider);
-    final who = l.signedIn ? '${l.fullName} · ${l.tierName}' : (l.fullName.isEmpty ? 'Guest' : l.fullName);
+    final who = l.isMember ? '${l.fullName} · ${l.tierName}' : (l.fullName.isEmpty ? 'Guest' : l.fullName);
     final first = l.first.isEmpty ? 'there' : l.first;
     final mine = l.upcomingReservations.where(cutSocials.owns).firstOrNull;
     return Scaffold(
@@ -245,10 +246,10 @@ class _SocialState extends ConsumerState<SocialRsvpScreen> {
           ),
           const SizedBox(height: 14),
           if (err != null) Padding(padding: const EdgeInsets.only(bottom: 12), child: Semantics(liveRegion: true, child: Tx(err!, size: 13, c: C.red, h: 1.45))),
-          if (!ref.watch(liveProvider).signedIn) ...[
-            Tx('Members only. Sign in to The Cut to RSVP.', size: 13, c: C.soft),
+          if (!ref.watch(liveProvider).isMember) ...[
+            Tx(ref.watch(liveProvider).signedIn ? 'Members only. Activate The Cut with your invitation code to RSVP.' : 'Members only. Sign in to The Cut to RSVP.', size: 13, c: C.soft),
             const SizedBox(height: 10),
-            Pill('Sign In to RSVP', h: 52, size: 13, w: w7, onTap: () => context.go('/cut')),
+            Pill(ref.watch(liveProvider).signedIn ? 'Activate to RSVP' : 'Sign In to RSVP', h: 52, size: 13, w: w7, onTap: () => context.go('/cut')),
           ] else if (DateTime.now().toUtc().isAfter(cutSocials.closesAt))
             Pill('RSVP Closed', h: 52, size: 13, w: w7)
           else

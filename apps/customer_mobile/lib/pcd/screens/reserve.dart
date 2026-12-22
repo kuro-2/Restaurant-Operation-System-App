@@ -6,6 +6,8 @@
 // hosted page first and only then booked on OpenTable; without a cover it goes straight to
 // OpenTable. "You're booked" is shown only once OpenTable has confirmed.
 import 'dart:async';
+import 'dart:convert' show utf8;
+import 'dart:typed_data' show Uint8List;
 
 import 'package:api_contracts/api_contracts.dart' show Json, QsrApiException, asJson;
 import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform, kIsWeb;
@@ -13,6 +15,7 @@ import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:uuid/uuid.dart';
 
@@ -45,7 +48,7 @@ class TableBooking {
 
 Future<Json> _reread(WidgetRef ref, Json r) async {
   final l = ref.read(liveProvider);
-  final fresh = await api.reservation('${r['id']}', guestToken: l.signedIn ? null : l.guestToken);
+  final fresh = await api.reservation('${r['id']}', guestToken: l.guestTokenFor('${r['id']}'));
   return fresh.isEmpty ? r : fresh;
 }
 
@@ -136,7 +139,7 @@ List<Upcoming> upcoming(PcdState s, Live l) => [
             kind: (r['source'] as String?) == 'OPENTABLE' ? 'Table · OpenTable' : 'Table',
             name: '${r['store_name']}',
             line: '${r['local_time']} · ${r['party_size']} ${r['party_size'] == 1 ? 'guest' : 'guests'}${r['table_label'] != null ? ' · ${r['table_label']}' : ''}',
-            tag: reservationTag('${r['status']}'),
+            tag: reservationStatusLabel(r),
             img: venueImg(r['store_id'] as String?),
             where: '${r['store_name']}',
             id: r['id'] as String?,
@@ -153,7 +156,14 @@ String _addressOf(Map<String, Json> dir, String? storeId, String fallback) {
 
 Future<void> _openMaps(String q) => launchUrl(Uri.parse('https://www.google.com/maps/search/?api=1&query=${Uri.encodeComponent(q)}'), mode: LaunchMode.externalApplication);
 
-/// Share a booking: text it, email it or copy it. Nothing is sent without the guest pressing send.
+/// The phone's own share sheet (share_plus). Tests swap it.
+Future<void> Function(ShareParams p) pcdShare = (p) => SharePlus.instance.share(p);
+
+/// Phones get the system share sheet (and calendar files); the web app uses links.
+bool get nativeShare => !kIsWeb;
+
+/// Share a booking: the phone's share sheet, a text, an email or a copy. Nothing is sent without
+/// the guest pressing send.
 Future<void> shareSheet(BuildContext context, String text, {String subject = 'Dinner plans'}) => pcdSheet<void>(
       context,
       (c) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -161,7 +171,18 @@ Future<void> shareSheet(BuildContext context, String text, {String subject = 'Di
         const SizedBox(height: 10),
         Panel(r: 14, pad: const EdgeInsets.all(14), child: Tx(text, size: 13, c: C.soft, h: 1.5)),
         const SizedBox(height: 14),
-        Pill('Text Message', onTap: () {
+        if (nativeShare) ...[
+          Pill('Share', onTap: () async {
+            Navigator.pop(c);
+            try {
+              await pcdShare(ShareParams(text: text, subject: subject));
+            } catch (_) {
+              if (context.mounted) toast(context, 'Couldn\'t open sharing. Try Copy Details.');
+            }
+          }),
+          const SizedBox(height: 10),
+        ],
+        Pill('Text Message', outline: nativeShare, onTap: () {
           Navigator.pop(c);
           final sep = !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS ? '&' : '?';
           launchUrl(Uri.parse('sms:${sep}body=${Uri.encodeComponent(text)}'));
@@ -200,8 +221,11 @@ class _BookingCardState extends ConsumerState<BookingCard> {
     if (it.id == null) return;
     setState(() => busy = true);
     try {
-      await ref.read(liveProvider.notifier).cancelReservation(it.id!);
-      if (mounted) toast(context, it.rsvp ? 'Your spot is released. Thank you for letting us know.' : 'Cancelled. OpenTable has been updated.');
+      final out = await ref.read(liveProvider.notifier).cancelReservation(it.id!);
+      final money = '${out['message'] ?? ''}'.trim();
+      final base = it.rsvp ? 'Your spot is released. Thank you for letting us know.' : 'Cancelled. OpenTable has been updated.';
+      // what happens to a deposit (refunded, on its way, kept under the policy) comes from the server
+      if (mounted) toast(context, money.isEmpty ? base : '$base $money');
     } catch (e) {
       if (mounted) toast(context, QsrApiException.from(e).friendly);
     }
@@ -217,10 +241,14 @@ class _BookingCardState extends ConsumerState<BookingCard> {
     final r = res;
     final co = r == null ? null : openCheckout(r);
     if (r == null || co == null) return;
-    final paid = await runToastCheckout(context, co, title: '${reservationCover(r).name} · ${r['store_name']} · ${r['local_time']}');
+    final cs = await runToastCheckout(context, co, title: '${reservationCover(r).name} · ${r['store_name']} · ${r['local_time']}');
     await ref.read(liveProvider.notifier).refresh(quiet: true);
     if (!mounted) return;
-    toast(context, paid?['status'] == 'PAID' ? 'Deposit paid. We\'re booking your table on OpenTable now.' : 'The deposit wasn\'t paid yet. Your table is held for a few more minutes.');
+    toast(context, switch (payOutcome(cs)) {
+      PayOutcome.paid => 'Deposit paid. We\'re booking your table on OpenTable now.',
+      PayOutcome.notPaid => '${cs?['message'] ?? 'The deposit wasn\'t paid, so the table was let go. Nothing was charged.'}',
+      PayOutcome.unsure => '${cs?['still_open'] == true && cs?['message'] != null ? cs!['message'] : 'The deposit wasn\'t paid yet. Your table is held for a few more minutes.'}',
+    });
   }
 
   void _calendar() {
@@ -261,20 +289,15 @@ class _BookingCardState extends ConsumerState<BookingCard> {
                   : () async {
                       set(() => sending = true);
                       try {
-                        await pcdRpc('reservation_guest_eta', {
-                          'p_reservation_id': r['id'],
-                          'p_guest_token': ref.read(liveProvider).signedIn ? null : ref.read(liveProvider).guestToken,
-                          'p_minutes': mins,
-                        });
-                        await ref.read(liveProvider.notifier).refresh(quiet: true);
+                        await ref.read(liveProvider.notifier).sendEta('${r['id']}', mins);
                         if (c.mounted) Navigator.pop(c);
                         if (mounted) toast(context, mins == 0 ? 'Thanks. ${r['store_name']} knows you\'re on your way.' : 'Thanks. ${r['store_name']} knows you\'re about $mins minutes away.');
-                      } catch (_) {
+                      } catch (x) {
+                        // nothing reached the restaurant: say so, with the reason, and offer the call
+                        final why = QsrApiException.from(x).friendly;
                         set(() {
                           sending = false;
-                          note = phone.isEmpty
-                              ? 'We couldn\'t send that from the app. Please give the restaurant a quick call.'
-                              : 'We couldn\'t send that from the app. Give ${r['store_name']} a quick call instead.';
+                          note = '$why ${phone.isEmpty ? 'Please give the restaurant a quick call.' : 'Give ${r['store_name']} a quick call instead.'}';
                         });
                       }
                     }),
@@ -321,11 +344,7 @@ class _BookingCardState extends ConsumerState<BookingCard> {
         if (r['confirmation'] != null) Tx('OpenTable confirmation ${r['confirmation']}', size: 12, c: C.dim),
         if (cover.any) ...[
           const SizedBox(height: 10),
-          Panel(
-            r: 14,
-            pad: const EdgeInsets.all(12),
-            child: Tx('${cover.name} ${cents(cover.totalCents)} ${r['status'] == 'PENDING_PAYMENT' ? 'due' : 'paid on Toast'}.${cover.policy.isNotEmpty ? ' ${cover.policy}' : ''}', size: 12, c: C.soft, h: 1.45),
-          ),
+          Panel(r: 14, pad: const EdgeInsets.all(12), child: Tx(depositLine(r, cents), size: 12, c: C.soft, h: 1.45)),
         ],
         const SizedBox(height: 10),
         if (canChangeReservation(r))
@@ -334,10 +353,10 @@ class _BookingCardState extends ConsumerState<BookingCard> {
             final f = widget.onChange;
             f != null ? f(r) : context.go('/reserve?view=change:${r['id']}');
           }, sub: 'Your table stays booked until the new one is confirmed.')
-        else if (canCancelReservation(r) && cover.any && phone.isNotEmpty)
+        else if (canCancelReservation(r) && cover.any && depositStatus(r) == 'PAID' && phone.isNotEmpty)
           row('Change time or party', () => launchTel(phone), sub: 'Call ${r['store_name']} so your deposit carries over.'),
-        if (const {'REQUESTED', 'CONFIRMED', 'LATE'}.contains(r['status']))
-          row('Running late or on your way', () {
+        if (canSendEta(r))
+          row('Running late or on your way', sub: etaLine(r).isEmpty ? null : etaLine(r), () {
             Navigator.pop(c);
             _late(phone);
           }),
@@ -380,10 +399,12 @@ class _BookingCardState extends ConsumerState<BookingCard> {
         );
     final cancelable = r != null && canCancelReservation(r);
     String deposit() {
-      final exp = DateTime.tryParse('${co?['expires_at'] ?? ''}')?.toLocal();
+      final exp = DateTime.tryParse('${r?['hold_expires_at'] ?? co?['expires_at'] ?? ''}')?.toLocal();
       final left = exp?.difference(DateTime.now()).inMinutes;
       return '${cover.name} ${cents(cover.totalCents)} due${left != null && left >= 0 ? ' · held ${left < 1 ? 'for under a minute' : 'for $left more min'}' : ''}. Your table is booked on OpenTable once Toast confirms it.';
     }
+
+    final eta = r == null ? '' : etaLine(r);
 
     return Panel(
       pad: const EdgeInsets.all(12),
@@ -409,11 +430,9 @@ class _BookingCardState extends ConsumerState<BookingCard> {
           ]),
         ),
         if (co != null) Padding(padding: const EdgeInsets.only(top: 10), child: Tx(deposit(), size: 12, c: C.soft, h: 1.45))
-        else if (cover.any && r?['status'] != 'PENDING_PAYMENT')
-          Padding(
-            padding: const EdgeInsets.only(top: 10),
-            child: Tx('${cover.name} ${cents(cover.totalCents)} paid on Toast.${cover.policy.isNotEmpty ? ' ${cover.policy}' : ''}', size: 12, c: C.dim, h: 1.45),
-          ),
+        else if (cover.any && r != null && depositStatus(r) != 'DUE')
+          Padding(padding: const EdgeInsets.only(top: 10), child: Tx(depositLine(r, cents), size: 12, c: C.dim, h: 1.45)),
+        if (eta.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: Tx(eta, size: 12, c: C.dim, h: 1.45)),
         const SizedBox(height: 10),
         AnimatedSize(
           duration: const Duration(milliseconds: 180),
@@ -423,7 +442,7 @@ class _BookingCardState extends ConsumerState<BookingCard> {
                   decoration: const BoxDecoration(border: Border(top: BorderSide(color: C.border))),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                     Tx(it.rsvp ? 'Release your spot at ${it.name}?' : 'Cancel your table at ${it.name}?', size: 13, c: C.soft),
-                    if (cover.any && r?['status'] != 'PENDING_PAYMENT')
+                    if (cover.any && r != null && depositStatus(r) == 'PAID')
                       Padding(
                         padding: const EdgeInsets.only(top: 4),
                         child: Tx(cover.policy.isNotEmpty ? cover.policy : 'Your ${cover.name.toLowerCase()} is handled under the restaurant\'s cancellation policy.', size: 12, c: C.dim, h: 1.45),
@@ -479,8 +498,7 @@ class _BookingCardState extends ConsumerState<BookingCard> {
 String _gcal(DateTime x) => icsUtc(x);
 
 /// The calendar links for one booking. Times are UTC, so they land right in any time zone.
-/// The .ics file (Apple Calendar) is offered where the app can hand it over (the web app); on
-/// phones the native share of a file needs a share plugin, so it is left out rather than broken.
+/// The web app hands the .ics file over as a link; phones share it as a file (see [calendarSheet]).
 List<(String, String)> calendarLinks(String name, String line, String where, {DateTime? start, String? uid, bool withIcs = kIsWeb}) {
   final w = start == null ? _when(line) : (start: start, end: start.add(const Duration(hours: 2)));
   final e = Uri.encodeComponent;
@@ -497,8 +515,25 @@ List<(String, String)> calendarLinks(String name, String line, String where, {Da
   ];
 }
 
+/// The booking as a calendar file, ready for the phone's share sheet (Calendar, Outlook, Files…).
+ShareParams icsShare(String name, String line, String where, {DateTime? start, String? uid}) {
+  final w = start == null ? _when(line) : (start: start, end: start.add(const Duration(hours: 2)));
+  final ics = reservationIcs(uid: uid ?? '${w.start.millisecondsSinceEpoch}', title: name, where: where, details: '$line · Booked in the Prime Concepts Detroit app', start: w.start, length: w.end.difference(w.start));
+  final file = 'reservation-${(uid ?? '${w.start.millisecondsSinceEpoch}').replaceAll(RegExp(r'[^A-Za-z0-9-]'), '')}.ics';
+  return ShareParams(
+    files: [XFile.fromData(Uint8List.fromList(utf8.encode(ics)), mimeType: 'text/calendar', name: file)],
+    fileNameOverrides: [file],
+    subject: name,
+    title: 'Add $name to your calendar',
+  );
+}
+
 Future<void> calendarSheet(BuildContext context, String name, String line, String where, {DateTime? start, String? uid}) {
-  final apps = calendarLinks(name, line, where, start: start, uid: uid);
+  final apps = <(String, String?)>[
+    // phones: the .ics file through the share sheet (null = share the file)
+    if (nativeShare) (defaultTargetPlatform == TargetPlatform.iOS ? 'Apple Calendar' : 'Calendar app (.ics)', null),
+    ...calendarLinks(name, line, where, start: start, uid: uid),
+  ];
   const blue = Color(0xFF0A84FF);
   TextStyle sys(double s, {FontWeight w = FontWeight.w400, Color c = blue}) => TextStyle(fontSize: s, fontWeight: w, color: c, fontFamilyFallback: const ['SF Pro Text', 'Roboto']);
   return showModalBottomSheet(
@@ -526,7 +561,12 @@ Future<void> calendarSheet(BuildContext context, String name, String line, Strin
                       Navigator.pop(c);
                       var ok = false;
                       try {
-                        ok = await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+                        if (url == null) {
+                          await pcdShare(icsShare(name, line, where, start: start, uid: uid));
+                          ok = true;
+                        } else {
+                          ok = await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+                        }
                       } catch (_) {}
                       if (!ok && context.mounted) toast(context, 'Couldn\'t open $label. Try another calendar.');
                     },
@@ -575,6 +615,10 @@ class _ReserveState extends ConsumerState<ReserveScreen> {
   String cat = 'All', step = 'list', evFilter = 'All';
   int sel = 0;
   bool busy = false;
+
+  /// The time whose cover is being quoted (live OpenTable times).
+  String? _quotingAt;
+  bool get quoting => _quotingAt != null && _quotingAt == slot;
   late DateTime day = _today();
   int party = 2;
   String seat = 'No preference', occ = 'None';
@@ -589,6 +633,9 @@ class _ReserveState extends ConsumerState<ReserveScreen> {
 
   /// The reservation being changed (its table stays booked until the new one is confirmed).
   Json? replacing;
+
+  /// The reservation the booking on the done screen replaces (released once the new one is confirmed).
+  Json? replaced;
   final notes = TextEditingController();
 
   static DateTime _today() {
@@ -774,7 +821,7 @@ class _ReserveState extends ConsumerState<ReserveScreen> {
           for (final it in mine) Padding(padding: const EdgeInsets.only(bottom: 10), child: BookingCard(it, key: ValueKey(it.id ?? '${it.name}|${it.line}'), onChange: _startChange)),
           Align(
             alignment: Alignment.centerLeft,
-            child: Tap(onTap: () => context.push('/reserve/mine'), child: SizedBox(height: 44, child: Center(widthFactor: 1, child: Tx('All reservations & orders', size: 13, c: C.mute, deco: TextDecoration.underline)))),
+            child: Tap(onTap: () => context.push('/reserve/mine'), label: 'All reservations and orders', child: SizedBox(height: 44, child: Center(widthFactor: 1, child: Tx('All reservations & orders', size: 13, c: C.mute, deco: TextDecoration.underline)))),
           ),
           const SizedBox(height: 18),
           const Kicker('Book a Table'),
@@ -817,7 +864,7 @@ class _ReserveState extends ConsumerState<ReserveScreen> {
         ),
         const SizedBox(height: 14),
         Wrap(spacing: 8, runSpacing: 8, children: [
-          for (final c in cats) Chip2(c, on: c == cat, h: 36, size: 13, pad: 14, onTap: () => setState(() => cat = c)),
+          for (final c in cats) Chip2(c, on: c == cat, h: 44, size: 13, pad: 14, onTap: () => setState(() => cat = c)),
         ]),
         const SizedBox(height: 4),
         for (final r in shown.where((r) => _q.isEmpty || r.name.toLowerCase().contains(_q.toLowerCase())))
@@ -838,7 +885,7 @@ class _ReserveState extends ConsumerState<ReserveScreen> {
               Builder(builder: (_) {
                 final key = r.key ?? r.name;
                 final on = notified.contains(key);
-                return Pill(r.soon ? (on ? 'On the List' : 'Notify Me') : 'Reserve', h: 36, size: 12, w: w7, ls: 1, expand: false, pad: 14, onTap: () {
+                return Pill(r.soon ? (on ? 'On the List' : 'Notify Me') : 'Reserve', h: 44, size: 12, w: w7, ls: 1, expand: false, pad: 14, onTap: () {
                   if (!r.soon) return _open(r);
                   if (on) return;
                   ref.read(pcdProvider.notifier).edit((d) => d['notifyVenues'] = [...notified, key]);
@@ -854,76 +901,84 @@ class _ReserveState extends ConsumerState<ReserveScreen> {
 
   String _q = '';
 
+  /// The restaurant a table event is booked at.
+  Venue? _eventVenue(ReserveEvent e) =>
+      vs.where((v) => (e.storeId != null && v.storeId == e.storeId) || (e.venueKey != null && v.key == e.venueKey)).firstOrNull ??
+      vs.where((v) => e.sub.isNotEmpty && v.name.startsWith(e.sub.split(',').first)).firstOrNull;
+
+  /// Books the event's restaurant on the event's own day (the next one for a weekly night).
+  void _openEvent(ReserveEvent e) {
+    if (e.route != null) {
+      context.push(e.route!);
+      return;
+    }
+    final v = _eventVenue(e);
+    final d = e.day(DateTime.now());
+    if (v == null || v.storeId == null) return;
+    rtab = 'Tables';
+    if (d != null) day = d;
+    _open(v);
+  }
+
   List<Widget> _events(BuildContext context, PcdState s) {
-    final going = ref.watch(liveProvider).upcomingReservations.any(cutSocials.owns);
+    final mine = ref.watch(liveProvider).upcomingReservations;
     final now = DateTime.now();
-    final socialsSoon = DateTime.parse(cutSocials.startAt).difference(now).inDays < 7;
-    bool show(bool members, bool thisWeek) => evFilter == 'All' || (evFilter == 'Members Only' && members) || (evFilter == 'This Week' && thisWeek);
+    // events whose start has passed are not listed
+    final evs = reserveEvents(now: now);
+    bool show(ReserveEvent e) => evFilter == 'All' || (evFilter == 'Members Only' && e.membersOnly) || (evFilter == 'This Week' && e.thisWeek(now));
     final out = <Widget>[
       Wrap(spacing: 8, runSpacing: 8, children: [
-        for (final c in const ['All', 'Members Only', 'This Week']) Chip2(c, on: c == evFilter, h: 36, size: 13, pad: 14, onTap: () => setState(() => evFilter = c)),
+        for (final c in const ['All', 'Members Only', 'This Week']) Chip2(c, on: c == evFilter, h: 44, size: 13, pad: 14, onTap: () => setState(() => evFilter = c)),
       ]),
       const SizedBox(height: 16),
     ];
-    if (show(false, true)) {
-      out.addAll([
-        Container(
-          clipBehavior: Clip.antiAlias,
-          decoration: BoxDecoration(color: C.card, borderRadius: BorderRadius.circular(18), border: Border.all(color: C.border)),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Pic('f631d68b266e427a8da0fa2cdf31cdf2.jpg', h: 150),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-              child: Row(children: [
-                Expanded(
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Tx('Every Friday', size: 11, w: w6, ls: 2, c: C.dim, upper: true),
-                    Tx('Nara Nights', size: 17, w: w6),
-                    Tx('Nara Sushi & Hibachi Steakhouse', size: 12, c: C.dim),
-                  ]),
-                ),
-                Pill('Reserve', h: 44, size: 12, w: w7, ls: 1, expand: false, pad: 16, onTap: () {
-                  rtab = 'Tables';
-                  final nara = vs.where((v) => v.key == 'nara' || v.name.startsWith('Nara')).firstOrNull;
-                  if (nara != null) {
-                    final t = _today();
-                    day = t.add(Duration(days: (DateTime.friday - t.weekday) % 7));
-                    _open(nara);
-                  }
-                }),
-              ]),
-            ),
-          ]),
-        ),
-        const SizedBox(height: 16),
-      ]);
+    final shown = evs.where(show).toList();
+    for (final e in shown) {
+      final going = e.membersOnly && mine.any((r) => '${r['occasion'] ?? ''}' == e.title);
+      if (e.featured) {
+        out.addAll([
+          Container(
+            clipBehavior: Clip.antiAlias,
+            decoration: BoxDecoration(color: C.card, borderRadius: BorderRadius.circular(18), border: Border.all(color: C.border)),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              if (e.img.isNotEmpty) Pic(e.img, h: 150),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                child: Row(children: [
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Tx(e.when, size: 11, w: w6, ls: 2, c: C.dim, upper: true),
+                      Tx(e.title, size: 17, w: w6),
+                      Tx(e.sub, size: 12, c: C.dim),
+                    ]),
+                  ),
+                  Pill(e.route != null ? 'RSVP' : 'Reserve', h: 44, size: 12, w: w7, ls: 1, expand: false, pad: 16, onTap: () => _openEvent(e)),
+                ]),
+              ),
+            ]),
+          ),
+          const SizedBox(height: 16),
+        ]);
+      } else {
+        out.addAll([
+          Tap(
+            onTap: () => _openEvent(e),
+            label: '${e.title}. ${e.route != null ? 'RSVP' : 'Book a table'}',
+            child: _eventRow(e.img, e.when, e.title, e.sub, red: e.membersOnly, tag: e.route != null ? (going ? 'Going' : 'RSVP') : null),
+          ),
+          const SizedBox(height: 16),
+        ]);
+      }
     }
-    if (show(false, false)) {
+    if (shown.isEmpty) {
       out.addAll([
-        Tap(
-          onTap: () {
-            final p29 = vs.where((v) => v.name.startsWith('Prime29')).firstOrNull;
-            if (p29 == null) return;
-            rtab = 'Tables';
-            _open(p29);
-          },
-          label: 'Prime29 Wine Series Dinner. Book a table',
-          child: _eventRow('e84f05cbefb5b13bc552fc3428e163da.jpg', 'Thu, Feb 11 · 7:00 PM', 'Prime29 Wine Series Dinner', 'Prime29 Steakhouse'),
-        ),
-        const SizedBox(height: 16),
-      ]);
-    }
-    if (show(true, socialsSoon)) {
-      out.addAll([
-        Tap(
-          onTap: () => context.push('/social'),
-          child: _eventRow(cutSocials.img, 'Members Only · Fri, Jan 15', cutSocials.title, 'Sexy Steak, second floor', red: true, tag: going ? 'Going' : 'RSVP'),
-        ),
-        const SizedBox(height: 16),
+        Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Tx(evFilter == 'All' ? 'No events on the calendar right now.' : 'Nothing here right now.', size: 13, c: C.dim)),
+        const SizedBox(height: 8),
       ]);
     }
     out.add(Tap(
       onTap: () => context.push('/events'),
+      label: 'Plan a private event',
       child: Container(
         constraints: const BoxConstraints(minHeight: 48),
         decoration: const BoxDecoration(border: Border(top: BorderSide(color: C.line))),
@@ -1050,6 +1105,27 @@ class _ReserveState extends ConsumerState<ReserveScreen> {
       };
 
   Cover get _cover => _lastAvail == null ? Cover.none : coverFor(_lastAvail!, slotJson, party);
+
+  /// Picks a time. A live OpenTable time has no cover on it yet, so the backend quotes it before
+  /// the guest can book (the button waits), and the guest sees the real amount first.
+  Future<void> _pickSlot(Json x) async {
+    final at = '${x['start_at']}';
+    setState(() {
+      slot = at;
+      slotLabel = '${x['label']}';
+      slotJson = x;
+      err = null;
+      _quotingAt = slotCoverKnown(x) ? null : at;
+    });
+    if (slotCoverKnown(x)) return;
+    final storeId = r.storeId!, size = party;
+    final q = await quoteSlotCover(storeId, size, x);
+    if (!mounted) return;
+    setState(() {
+      if (_quotingAt == at) _quotingAt = null;
+      if (slot == at && party == size) slotJson = q;
+    });
+  }
   Json? _lastAvail;
 
   Future<void> _confirm() async {
@@ -1075,7 +1151,7 @@ class _ReserveState extends ConsumerState<ReserveScreen> {
       final notesText = [
         notes.text.trim(),
         _celebration(),
-        if (card && l.signedIn) 'Table card: please set the member table card.',
+        if (card && l.isMember) 'Table card: please set the member table card.',
       ].where((e) => e.isNotEmpty).join(' ');
       final diet = _dietary(l);
       Json payload() => {
@@ -1086,7 +1162,7 @@ class _ReserveState extends ConsumerState<ReserveScreen> {
             if (seat != 'No preference') 'seating_preference': seat,
             if (notesText.isNotEmpty) 'special_request': notesText,
             if (diet.isNotEmpty) 'dietary': diet,
-            if (cover.any) 'expected_cover_cents': cover.totalCents,
+            ...slotBookingFields(slotJson, cover),
             'idempotency_key': bookingKey,
           };
       final title = '${cover.any ? cover.name : 'Deposit'} · ${r.name} · ${_dayLabel(day)} $slotLabel';
@@ -1105,15 +1181,22 @@ class _ReserveState extends ConsumerState<ReserveScreen> {
         final old = replacing;
         String? oldNote;
         if (old != null && old['id'] != out.reservation['id']) {
-          try {
-            await ref.read(liveProvider.notifier).cancelReservation('${old['id']}');
-          } catch (_) {
-            oldNote = 'Your new table is booked, but we couldn\'t cancel the old one. Please cancel it from Reserve.';
+          if (out.state == BookingState.booked) {
+            // OpenTable confirmed the new table: now the old one can go
+            try {
+              await ref.read(liveProvider.notifier).cancelReservation('${old['id']}');
+            } catch (_) {
+              oldNote = 'Your new table is booked, but we couldn\'t cancel the old one. Please cancel it from Reserve.';
+            }
+          } else {
+            // only requested so far: the old table stays booked until OpenTable confirms the new one
+            await ref.read(liveProvider.notifier).replaceWhenConfirmed('${out.reservation['id']}', '${old['id']}');
           }
         }
         if (!mounted) return;
         setState(() {
           booked = out;
+          replaced = old != null && old['id'] != out.reservation['id'] ? old : null;
           replacing = null;
           step = 'done';
         });
@@ -1133,7 +1216,8 @@ class _ReserveState extends ConsumerState<ReserveScreen> {
       if (!mounted) return;
       setState(() {
         err = m;
-        if (m.contains('just taken')) {
+        // the time went, or its deposit changed since it was shown: fresh times, nothing charged
+        if (m.contains('just taken') || isCoverChanged(m)) {
           _avail = null;
           slot = null;
           slotJson = null;
@@ -1261,14 +1345,7 @@ class _ReserveState extends ConsumerState<ReserveScreen> {
                     final avail = x['available'] == true;
                     final c = coverFor(a, x, party);
                     return Tap(
-                      onTap: avail
-                          ? () => setState(() {
-                                slot = '${x['start_at']}';
-                                slotLabel = '${x['label']}';
-                                slotJson = x;
-                                err = null;
-                              })
-                          : null,
+                      onTap: avail ? () => _pickSlot(x) : null,
                       label: '${x['label']}${avail ? (c.any ? ', ${c.name.toLowerCase()} ${cents(c.totalCents)}' : '') : ', taken'}',
                       child: AnimatedContainer(
                         duration: const Duration(milliseconds: 150),
@@ -1289,6 +1366,7 @@ class _ReserveState extends ConsumerState<ReserveScreen> {
             );
           }
           final slotCover = slotJson == null ? Cover.none : coverFor(a, slotJson, party);
+          final policyText = slotCover.policy;
           return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             const Kicker('Guests'),
             const SizedBox(height: 8),
@@ -1326,12 +1404,12 @@ class _ReserveState extends ConsumerState<ReserveScreen> {
                           ]),
                           const SizedBox(height: 6),
                           Tx(coverLine(slotCover, party, cents), size: 13, c: C.soft, h: 1.45),
-                          if (slotCover.policy.isNotEmpty) ...[const SizedBox(height: 6), Tx(slotCover.policy, size: 12, c: C.mute, h: 1.45)],
+                          if (policyText.isNotEmpty) ...[const SizedBox(height: 6), Tx(policyText, size: 12, c: C.mute, h: 1.45)],
                           const SizedBox(height: 6),
                           Tx('If OpenTable can\'t hold the table, your deposit is refunded automatically.', size: 12, c: C.dim, h: 1.45),
                         ]),
                       )
-                    : Tx('No deposit needed for this time.', size: 12, c: C.dim),
+                    : Tx(noCoverLine(quoting: quoting, unknown: slotCoverUnknown(slotJson)), size: 12, c: C.dim, h: 1.45),
               ),
             ],
           ]);
@@ -1355,7 +1433,7 @@ class _ReserveState extends ConsumerState<ReserveScreen> {
           const SizedBox(height: 10),
           Wrap(spacing: 6, runSpacing: 6, children: [
             for (final (k, label) in const [('occ', 'Celebrating something?'), ('allergy', 'Note an allergy'), ('order', 'What should I order?'), ('time', 'Best time to go?'), ('pre', 'Pre-order for my table')])
-              Chip2(label, on: ai == k, h: 36, size: 12, pad: 12, w: w4, onTap: () => setState(() => ai = k)),
+              Chip2(label, on: ai == k, h: 44, size: 12, pad: 12, w: w4, onTap: () => setState(() => ai = k)),
           ]),
           const SizedBox(height: 10),
           Align(
@@ -1406,14 +1484,14 @@ class _ReserveState extends ConsumerState<ReserveScreen> {
           const SizedBox(width: 10),
           Expanded(
             child: Tx(
-              l.signedIn ? '${l.tierName}: ${l.perks.take(2).join(' · ')}' : 'Join The Cut to earn ${l.earnRate} point for every \$1 on this visit.',
+              l.isMember ? '${l.tierName}: ${l.perks.take(2).join(' · ')}' : 'Join The Cut to earn ${l.earnRate} point for every \$1 on this visit.',
               size: 13,
               c: C.mute,
             ),
           ),
         ]),
       ),
-      if (l.signedIn) ...[
+      if (l.isMember) ...[
         gap,
         Semantics(
           toggled: card,
@@ -1440,8 +1518,8 @@ class _ReserveState extends ConsumerState<ReserveScreen> {
       if (err != null) Padding(padding: const EdgeInsets.only(top: 14), child: Semantics(liveRegion: true, child: Tx(err!, size: 13, c: C.red, align: TextAlign.center, h: 1.45))),
       gap,
       Pill(
-        busy ? (cover.any ? 'Opening Toast…' : 'Booking…') : (slot == null ? 'Pick a Time' : (cover.any ? 'Continue to ${cover.name} · ${cents(cover.totalCents)}' : (replacing != null ? 'Change to ${_dayLabel(day)} · $slotLabel' : 'Confirm · ${_dayLabel(day)} · $slotLabel'))),
-        onTap: busy || slot == null ? null : _confirm,
+        busy ? (cover.any ? 'Opening Toast…' : 'Booking…') : (slot == null ? 'Pick a Time' : quoting ? 'Checking…' : (cover.any ? 'Continue to ${cover.name} · ${cents(cover.totalCents)}' : (replacing != null ? 'Change to ${_dayLabel(day)} · $slotLabel' : 'Confirm · ${_dayLabel(day)} · $slotLabel'))),
+        onTap: busy || quoting || slot == null ? null : _confirm,
       ),
     ]);
   }
@@ -1453,6 +1531,10 @@ class _ReserveState extends ConsumerState<ReserveScreen> {
     final b = l.reservations.where((x) => x['id'] != null && x['id'] == first['id']).firstOrNull ?? first;
     final st = bookingState(b);
     final confirmed = st == BookingState.booked;
+    // declined, failed or let go: the screen says so (it follows the reservation, not the first answer)
+    final notBooked = const {BookingState.failed, BookingState.cancelled, BookingState.notPaid}.contains(st);
+    final money = depositLine(b, cents);
+    final old = replaced;
     final cover = reservationCover(b);
     final dir = ref.watch(storeDirectoryProvider).value ?? const {};
     Widget sq(String label, VoidCallback onTap) => Expanded(
@@ -1477,28 +1559,48 @@ class _ReserveState extends ConsumerState<ReserveScreen> {
           width: 64,
           height: 64,
           alignment: Alignment.center,
-          decoration: BoxDecoration(shape: BoxShape.circle, color: confirmed ? C.ink : Colors.transparent, border: confirmed ? null : Border.all(color: C.ink, width: 2)),
-          child: Ic(confirmed ? Ic.check : Ic.clock, size: 28, color: confirmed ? C.bg : C.ink, stroke: 2.4),
+          decoration: BoxDecoration(shape: BoxShape.circle, color: confirmed ? C.ink : Colors.transparent, border: confirmed ? null : Border.all(color: notBooked ? C.red : C.ink, width: 2)),
+          child: Ic(confirmed ? Ic.check : (notBooked ? Ic.close : Ic.clock), size: 28, color: confirmed ? C.bg : (notBooked ? C.red : C.ink), stroke: 2.4),
         ),
       ),
       const SizedBox(height: 10),
-      DotTitle(confirmed ? 'You\'re booked' : 'Request sent', size: 26, align: TextAlign.center),
+      DotTitle(confirmed ? 'You\'re booked' : (notBooked ? 'Not booked' : 'Request sent'), size: 26, align: TextAlign.center),
       const SizedBox(height: 10),
-      Tx(
-        confirmed
-            ? 'It\'s in OpenTable, so ${r.name} has it. Changes you make there show up here too.'
-            : 'OpenTable is confirming your table with ${r.name}. It shows as Confirmed here as soon as they do, usually within a few minutes.',
-        size: 14,
-        c: C.mute,
-        align: TextAlign.center,
-        h: 1.45,
+      Semantics(
+        liveRegion: true,
+        child: Tx(
+          confirmed
+              ? 'It\'s in OpenTable, so ${r.name} has it. Changes you make there show up here too.'
+              : notBooked
+                  ? bookingProblem(TableBooking(st, b, message: (b['failure_reason'] as String?)?.trim().isNotEmpty == true ? b['failure_reason'] as String : null))
+                  : 'OpenTable is confirming your table with ${r.name}. It shows as Confirmed here as soon as they do, usually within a few minutes.',
+          size: 14,
+          c: C.mute,
+          align: TextAlign.center,
+          h: 1.45,
+        ),
       ),
-      if (cover.any) ...[
+      if (cover.any && money.isNotEmpty) ...[
         const SizedBox(height: 8),
         Tx(
-          '${cover.name} ${cents(cover.totalCents)} paid on Toast.${confirmed ? '' : ' If OpenTable can\'t hold the table, it\'s refunded automatically.'}${cover.policy.isNotEmpty ? ' ${cover.policy}' : ''}',
+          // the deposit as it stands now (paid, refund on its way, refunded, not charged)
+          '$money${!confirmed && !notBooked && depositStatus(b) == 'PAID' ? ' If OpenTable can\'t hold the table, it\'s refunded automatically.' : ''}',
           size: 12,
           c: C.dim,
+          align: TextAlign.center,
+          h: 1.45,
+        ),
+      ],
+      if (old != null) ...[
+        const SizedBox(height: 8),
+        Tx(
+          confirmed
+              ? 'Your table for ${old['local_time'] ?? 'the old time'} is released.'
+              : notBooked
+                  ? 'Your table for ${old['local_time'] ?? 'the old time'} is still booked.'
+                  : 'Your table for ${old['local_time'] ?? 'the old time'} stays booked until OpenTable confirms the new one. Then we release it.',
+          size: 12,
+          c: C.soft,
           align: TextAlign.center,
           h: 1.45,
         ),
@@ -1518,11 +1620,12 @@ class _ReserveState extends ConsumerState<ReserveScreen> {
               if (b['occasion'] != null) KV('Occasion', '${b['occasion']}', kColor: C.dim, pad: 10),
               if (b['seating_preference'] != null) KV('Seating', '${b['seating_preference']}', kColor: C.dim, pad: 10),
               if (b['table_label'] != null) KV('Table', '${b['table_label']}', kColor: C.dim, pad: 10),
-              KV('Confirmation', '${b['confirmation'] ?? (confirmed ? 'In OpenTable' : 'On its way')}', kColor: C.dim, pad: 10, last: true),
+              KV('Confirmation', notBooked ? 'Not booked' : '${b['confirmation'] ?? (confirmed ? 'In OpenTable' : 'On its way')}', kColor: C.dim, pad: 10, last: true),
             ]),
           ),
         ]),
       ),
+      if (!notBooked) ...[
       const SizedBox(height: 18),
       Row(children: [
         sq('Add to calendar', () => calendarSheet(context, r.name, line, address, start: start, uid: b['id'] as String?)),
@@ -1531,6 +1634,7 @@ class _ReserveState extends ConsumerState<ReserveScreen> {
         const SizedBox(width: 8),
         sq('Directions', () => _openMaps(address)),
       ]),
+      ],
       const SizedBox(height: 18),
       Pill('View My Reservations', onTap: () => setState(() => step = 'list')),
       const SizedBox(height: 10),

@@ -202,8 +202,8 @@ class Workspace extends ConsumerStatefulWidget {
 /// One workspace page: its id, nav icon, label and the lowest role that can use it.
 typedef WorkspaceDest = ({String id, String icon, String label, String minRole, Widget page});
 
-/// The pages a role sees. A curbside runner has no Menu tab (the server only shows the menu
-/// to kitchen staff and up), so nobody lands on an error page.
+/// The pages a role sees, by the server's ladder (a runner ranks with kitchen staff, so both get
+/// the Menu tab; a franchise owner sits between store manager and HQ). Nobody lands on an error page.
 List<WorkspaceDest> workspaceDestinations(StoreContext ctx) => [
       (id: 'home', icon: Ic.grid, label: 'Home', minRole: 'CURBSIDE_RUNNER', page: const HomeTab()),
       (id: 'orders', icon: Ic.receipt, label: 'Orders', minRole: 'CURBSIDE_RUNNER', page: const OrdersTab()),

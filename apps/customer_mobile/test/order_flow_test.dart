@@ -434,7 +434,7 @@ void main() {
       t,
       live: const Live(
         userId: 'u1',
-        profile: {'first_name': 'Rachel', 'loyalty': {'available': 500}},
+        profile: {'first_name': 'Rachel', 'loyalty': {'available': 500}, 'membership': {'status': 'ACTIVE'}},
         program: {'redeem_points_per_dollar': 10},
       ),
     );

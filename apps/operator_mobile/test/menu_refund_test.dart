@@ -135,7 +135,7 @@ void main() {
       expect(find.textContaining('· Refunded'), findsNothing);
       await tester.tap(find.text('Done in Toast'));
       await tester.pumpAndSettle();
-      expect(api.args['markToastRefundDone'], ['r1']);
+      expect(api.args['markToastRefundDone'], ['r1', null]);
     });
 
     testWidgets('kitchen staff do not get the guests tools at all', (tester) async {

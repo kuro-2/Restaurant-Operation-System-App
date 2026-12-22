@@ -53,15 +53,15 @@ class _ConciergeState extends ConsumerState<ConciergeScreen> {
     return ce.ConciergeContext(
       now: DateTime.now(),
       firstName: l.first,
-      member: l.signedIn,
-      tierName: l.signedIn ? l.tierName : null,
-      points: l.signedIn ? l.points : null,
-      pointsValueCents: l.signedIn ? l.pointsValueCents : null,
+      member: l.isMember,
+      tierName: l.isMember ? l.tierName : null,
+      points: l.isMember ? l.points : null,
+      pointsValueCents: l.isMember ? l.pointsValueCents : null,
       pointsLabel: l.pointsLabel,
       earnRate: l.earnRate,
       nextTierName: l.nextTier?['name'] as String?,
       toNextTier: l.nextTier == null ? null : l.toNextTier,
-      perk: l.signedIn && l.perks.isNotEmpty ? '${l.tierName} perk: ${l.perks.length > 1 ? l.perks[1] : l.perks.first}.' : null,
+      perk: l.isMember && l.perks.isNotEmpty ? '${l.tierName} perk: ${l.perks.length > 1 ? l.perks[1] : l.perks.first}.' : null,
       offers: [
         for (final o in l.offers)
           if (o['source'] != 'TOAST') {'title': o['title'], 'subtitle': o['subtitle'], if (o['code'] != null) 'code': o['code']},
@@ -197,10 +197,13 @@ class _ConciergeState extends ConsumerState<ConciergeScreen> {
       }
       int mins(String t) => int.parse(t.split(':')[0]) * 60 + int.parse(t.split(':')[1]);
       slots.sort((x, y) => (mins('${x['time']}') - mins(want)).abs().compareTo((mins('${y['time']}') - mins(want)).abs()));
-      final exact = slots.first['time'] == want ? slots.first : null;
-      final alts = [
-        for (final s in slots.take(3)) {...s, 'cover_view': _coverJson(coverFor(a, s, party))},
-      ];
+      // live OpenTable times carry no cover: the backend quotes the few we offer
+      final exact = slots.first['time'] == want ? await quoteSlotCover(storeId, party, slots.first) : null;
+      final alts = <Map<String, dynamic>>[];
+      for (final s0 in slots.take(3)) {
+        final s = await quoteSlotCover(storeId, party, s0);
+        alts.add({...s, 'cover_view': _coverJson(coverFor(a, s, party))});
+      }
       if (exact == null) {
         final names = [for (final s in alts) '${s['label']}'];
         _followUp(i, {'busy': false, 'alts': alts, 'party': party}, '${ce.clockFull(mins(want))} isn\'t open at ${c['spot']}. The closest times are ${_list(names)}. Tap one and I\'ll book it.');
@@ -241,6 +244,7 @@ class _ConciergeState extends ConsumerState<ConciergeScreen> {
           'start_at': slot['start_at'],
           'party_size': party,
           if ((c['occ'] as String?)?.isNotEmpty == true) 'occasion': c['occ'],
+          ...slotBookingFields(slot, coverFor(const {}, slot, party)),
           'idempotency_key': key,
         },
         title: '${c['spot']} · ${slot['label']}',
@@ -272,8 +276,9 @@ class _ConciergeState extends ConsumerState<ConciergeScreen> {
     _booking.add(i);
     _followUp(i, {'busy': true}, '');
     try {
-      await ref.read(liveProvider.notifier).cancelReservation('${c['id']}');
-      _followUp(i, {'open': false, 'busy': false, 'confirm': false}, 'Done. It\'s cancelled and OpenTable has been told.');
+      final out = await ref.read(liveProvider.notifier).cancelReservation('${c['id']}');
+      final money = '${out['message'] ?? ''}'.trim();
+      _followUp(i, {'open': false, 'busy': false, 'confirm': false}, 'Done. It\'s cancelled and OpenTable has been told.${money.isEmpty ? '' : ' $money'}');
     } catch (e) {
       _followUp(i, {'busy': false, 'confirm': false}, QsrApiException.from(e).friendly);
     } finally {
@@ -469,7 +474,7 @@ class _ConciergeState extends ConsumerState<ConciergeScreen> {
           const SizedBox(height: 6),
           Tx('${c['spot']}', size: 16, w: w6),
           const SizedBox(height: 6),
-          Tx('The live menu, paid through Toast. ${l.signedIn ? 'You earn ${l.earnRate} ${l.pointsLabel == 'points' ? 'point' : l.pointsLabel} per \$1.' : ''}', size: 12, c: C.dim),
+          Tx('The live menu, paid through Toast. ${l.isMember ? 'You earn ${l.earnRate} ${l.pointsLabel == 'points' ? 'point' : l.pointsLabel} per \$1.' : ''}', size: 12, c: C.dim),
           const SizedBox(height: 10),
           _btn('Open the Menu', () => context.go(storeId == null ? '/order' : '/order?store=$storeId')),
         ]));
@@ -562,12 +567,12 @@ class _ConciergeState extends ConsumerState<ConciergeScreen> {
         ]));
       case 'rewards':
         return _shell(Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          _lbl(l.signedIn ? '${l.tierName} Member' : 'The Cut'),
+          _lbl(l.isMember ? '${l.tierName} Member' : 'The Cut'),
           const SizedBox(height: 6),
-          Tx(l.signedIn ? '${pts(l.points)} ${l.pointsLabel}' : 'Earn ${l.earnRate} point for every \$1', size: 16, w: w6),
-          if (l.signedIn && l.pointsValueCents > 0) Tx('Worth ${cents(l.pointsValueCents)} at checkout', size: 12, c: C.dim),
+          Tx(l.isMember ? '${pts(l.points)} ${l.pointsLabel}' : 'Earn ${l.earnRate} point for every \$1', size: 16, w: w6),
+          if (l.isMember && l.pointsValueCents > 0) Tx('Worth ${cents(l.pointsValueCents)} at checkout', size: 12, c: C.dim),
           const SizedBox(height: 10),
-          _btn(l.signedIn ? 'See Rewards' : 'Join The Cut', () => context.go('/cut')),
+          _btn(l.isMember ? 'See Rewards' : 'Join The Cut', () => context.go('/cut')),
         ]));
       case 'offers':
         final offers = l.offers.where((o) => o['source'] != 'TOAST').toList();

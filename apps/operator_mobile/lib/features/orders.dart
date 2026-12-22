@@ -9,6 +9,7 @@ import '../pcd.dart';
 import '../roles.dart';
 import '../state.dart';
 import '../widgets.dart';
+import 'payments.dart';
 
 /// Kitchen board: New → Cooking → Ready, plus the POS rescue queue and history.
 class OrdersTab extends ConsumerStatefulWidget {
@@ -19,9 +20,20 @@ class OrdersTab extends ConsumerStatefulWidget {
 
 class _OrdersTabState extends ConsumerState<OrdersTab> with SingleTickerProviderStateMixin {
   late final _tabs = TabController(length: 5, vsync: this);
+  late final KeepAwake _awake = ref.read(keepAwakeServiceProvider);
+  bool _awakeOn = false;
+
+  /// Keeps the screen on while the board is the page on screen (an IndexedStack turns tickers
+  /// off for hidden pages) and the device setting allows it.
+  void _keepAwake(bool on) {
+    if (on == _awakeOn) return;
+    _awakeOn = on;
+    _awake.set(on);
+  }
 
   @override
   void dispose() {
+    if (_awakeOn) _awake.set(false);
     _tabs.dispose();
     super.dispose();
   }
@@ -30,7 +42,10 @@ class _OrdersTabState extends ConsumerState<OrdersTab> with SingleTickerProvider
   Widget build(BuildContext context) {
     final orders = ref.watch(activeOrdersProvider);
     final muted = ref.watch(chimeMutedProvider);
+    final awake = ref.watch(keepBoardAwakeProvider);
+    _keepAwake(awake && TickerMode.valuesOf(context).enabled);
     final list = orders.value ?? const <Json>[];
+    final more = list is OrderPage && list.hasMore;
     int n(bool Function(Json) f) => list.where(f).length;
     bool isNew(Json o) => o['status'] == 'RECEIVED';
     bool isCooking(Json o) => o['status'] == 'PREPARING';
@@ -64,6 +79,15 @@ class _OrdersTabState extends ConsumerState<OrdersTab> with SingleTickerProvider
             },
             icon: Icon(muted ? Icons.volume_off_outlined : Icons.volume_up_outlined),
           ),
+          IconButton(
+            tooltip: awake ? 'Let the screen sleep' : 'Keep the screen on while the board is open',
+            onPressed: () {
+              ref.read(keepBoardAwakeProvider.notifier).toggle();
+              snack(context, ref.read(keepBoardAwakeProvider) ? 'Screen stays on while the board is open.' : 'Screen sleeps as usual on this device.');
+            },
+            icon: Icon(awake ? Icons.light_mode : Icons.light_mode_outlined),
+          ),
+          const PaymentIssuesButton(),
           // On a landscape tablet the board shows four columns and no tabs, so History lives here.
           if (wide)
             IconButton(
@@ -94,7 +118,9 @@ class _OrdersTabState extends ConsumerState<OrdersTab> with SingleTickerProvider
               ),
       ),
       body: wide
-          ? Row(
+          ? Column(children: [
+            if (more) const _MoreNotShown(),
+            Expanded(child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 for (final (label, f) in [('New', isNew), ('Cooking', isCooking), ('Ready', isReady), ('Rescue', isFailed)])
@@ -113,7 +139,8 @@ class _OrdersTabState extends ConsumerState<OrdersTab> with SingleTickerProvider
                     ),
                   ),
               ],
-            )
+            )),
+          ])
           : Column(
               children: [
                 // Failed POS handoffs must never hide behind a scrolled-off tab on a phone.
@@ -145,6 +172,7 @@ class _OrdersTabState extends ConsumerState<OrdersTab> with SingleTickerProvider
                             ),
                           ),
                   ),
+                if (more) const _MoreNotShown(),
                 Expanded(
                   child: TabBarView(
                     controller: _tabs,
@@ -203,10 +231,11 @@ class OrderTicket extends ConsumerWidget {
     final actions = history
         ? const <Widget>[]
         : switch (status) {
-            'RECEIVED' when ctx.atLeast('KITCHEN_STAFF') => [
+            // Runners rank with kitchen staff, but op_advance_order only lets them hand orders over.
+            'RECEIVED' when !ctx.isRunner => [
                 FilledButton(style: big, onPressed: () => advance('PREPARING'), child: const Text('Start cooking')),
               ],
-            'PREPARING' when ctx.atLeast('KITCHEN_STAFF') => [
+            'PREPARING' when !ctx.isRunner => [
                 FilledButton(style: big, onPressed: () => advance('READY'), child: const Text('Mark ready')),
               ],
             'READY' => [
@@ -252,10 +281,12 @@ class OrderTicket extends ConsumerWidget {
             _ => const <Widget>[],
           };
 
+    // Money only reaches managers (op_orders sends null totals below store manager).
+    final money = ctx.seesMoney && order['total_cents'] != null;
     final totals = Text.rich(
       TextSpan(children: [
-        TextSpan(text: formatCents(asInt(order['total_cents'])), style: tt.titleSmall),
-        TextSpan(text: '  · placed ${ago(placed)}', style: tt.bodySmall),
+        if (money) TextSpan(text: formatCents(asInt(order['total_cents'])), style: tt.titleSmall),
+        TextSpan(text: '${money ? '  · ' : ''}placed ${ago(placed)}', style: tt.bodySmall),
       ]),
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
@@ -300,7 +331,7 @@ class OrderTicket extends ConsumerWidget {
                 ),
               if (order['ticket'] != null) const QsrBadge('Issue reported', tone: QsrTone.chili),
               // op_orders sums every refund row, finished or not: say "refund", not "refunded".
-              if (asInt(order['refunded_cents']) > 0) QsrBadge('Refund ${formatCents(asInt(order['refunded_cents']))}'),
+              if (ctx.seesMoney && asInt(order['refunded_cents']) > 0) QsrBadge('Refund ${formatCents(asInt(order['refunded_cents']))}'),
               if (history) QsrBadge(statusLabel(status)),
             ],
           ),
@@ -350,6 +381,32 @@ class OrderTicket extends ConsumerWidget {
               ],
             ),
         ],
+      ),
+    );
+  }
+}
+
+/// Shown when the server held active orders back (more than it sends at once): the board lists
+/// the most urgent ones, so nobody thinks the list is complete.
+class _MoreNotShown extends StatelessWidget {
+  const _MoreNotShown();
+  @override
+  Widget build(BuildContext context) {
+    final t = context.qsr;
+    return Material(
+      color: t.gold,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        child: Row(children: [
+          Icon(Icons.info_outline, color: t.onGold),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              'More orders are open than the board can show. These are the ${OperatorApi.activeOrdersLimit} most urgent; the rest appear as these are finished.',
+              style: TextStyle(color: t.onGold, fontWeight: FontWeight.w600),
+            ),
+          ),
+        ]),
       ),
     );
   }
@@ -463,9 +520,10 @@ class _OrderDetailState extends ConsumerState<_OrderDetail> {
                 leading: ItemThumb(name: i['name'] as String? ?? '', size: 36),
                 title: Text('${i['quantity']}× ${i['name']}'),
                 subtitle: (i['summary'] as String? ?? '').isEmpty ? null : Text(i['summary'] as String),
-                trailing: Text(formatCents(asInt(i['line_total_cents']))),
+                trailing: ctx.seesMoney ? Text(formatCents(asInt(i['line_total_cents']))) : null,
               ),
             const Divider(),
+            if (ctx.seesMoney)
             for (final (k, label) in [
               ('subtotal_cents', 'Subtotal'),
               ('discount_cents', 'Discount'),
@@ -480,6 +538,7 @@ class _OrderDetailState extends ConsumerState<_OrderDetail> {
                     Text(formatCents(asInt(o[k]))),
                   ],
                 ),
+            if (ctx.seesMoney)
             for (final p in asJsonList(o['payments']))
               Text('Paid: ${p['label']} ${formatCents(asInt(p['amount_cents']))} (${p['status']})', style: tt.bodySmall),
             const SizedBox(height: 12),
@@ -506,9 +565,11 @@ class _OrderDetailState extends ConsumerState<_OrderDetail> {
             if (ctx.can(Perm.refund) && refundable > 0 && o['status'] != 'CANCELLED')
               OutlinedButton.icon(
                 icon: Icon(Icons.undo, color: t.chili),
-                label: Text('Refund… (up to ${formatCents(refundable)})'),
+                label: Text(ctx.can(Perm.bigRefund)
+                    ? 'Refund… (up to ${formatCents(refundable)})'
+                    : 'Refund… (up to ${formatCents(leadRefundLeft(refundable, refundedCents(refunds)))})'),
                 onPressed: () async {
-                  final done = await showRefundDialog(context, ref, o, refundable);
+                  final done = await showRefundDialog(context, ref, o, refundable, alreadyRefundedCents: refundedCents(refunds));
                   if (done) _reload();
                 },
               ),
@@ -530,29 +591,57 @@ class _OrderDetailState extends ConsumerState<_OrderDetail> {
 }
 
 /// What the refund dialog will send, or why it cannot yet. Kept pure for tests.
-({int? amount, String? error}) refundRequest({required String scope, required String amountText, required String pointsText, required int maxCents, required bool manager}) {
+/// What a shift lead may still refund on an order: $20 per order in total, counting the money
+/// refunds already on it (op_create_refund's rule), and never more than is left.
+int leadRefundLeft(int maxCents, int alreadyRefundedCents) {
+  final left = Perm.refundLeadCapCents - alreadyRefundedCents;
+  return left <= 0 ? 0 : (left < maxCents ? left : maxCents);
+}
+
+/// What the refund dialog will send, or why it cannot yet. Kept pure for tests.
+/// [alreadyRefundedCents] is the money already refunded on the order (points credits excluded).
+({int? amount, String? error}) refundRequest({
+  required String scope,
+  required String amountText,
+  required String pointsText,
+  required int maxCents,
+  required bool manager,
+  int alreadyRefundedCents = 0,
+}) {
   if (scope == 'MAKE_GOOD_CREDIT') {
     // op_create_refund posts p_amount_cents as POINTS for a make-good credit, never dollars.
     final pts = int.tryParse(pointsText.trim());
     if (pts == null || pts <= 0) return (amount: null, error: 'Enter a whole number of points.');
     if (pts > 10000) return (amount: null, error: 'That is a lot of points. 10,000 at most.');
+    if (!manager && pts > Perm.makeGoodLeadCapPoints) {
+      return (amount: null, error: 'Shift leads can add up to ${_points(Perm.makeGoodLeadCapPoints)} points. Ask a manager for more.');
+    }
     return (amount: pts, error: null);
   }
   final cents = scope == 'FULL' ? maxCents : parseCents(amountText);
   if (cents == null || cents <= 0) return (amount: null, error: 'Enter an amount, like 4.50.');
   if (cents > maxCents) return (amount: null, error: 'Only ${formatCents(maxCents)} is left to refund.');
-  if (!manager && (scope == 'FULL' || cents > Perm.refundLeadCapCents)) {
-    return (amount: null, error: 'Shift leads can refund up to ${formatCents(Perm.refundLeadCapCents)}. Ask a manager for more.');
+  if (!manager && (scope == 'FULL' || cents + alreadyRefundedCents > Perm.refundLeadCapCents)) {
+    final left = leadRefundLeft(maxCents, alreadyRefundedCents);
+    return (
+      amount: null,
+      error: alreadyRefundedCents > 0
+          ? 'Shift leads can refund up to ${formatCents(Perm.refundLeadCapCents)} per order, and ${formatCents(alreadyRefundedCents)} is already refunded '
+              '(${formatCents(left)} left). Ask a manager for more.'
+          : 'Shift leads can refund up to ${formatCents(Perm.refundLeadCapCents)}. Ask a manager for more.',
+    );
   }
   return (amount: cents, error: null);
 }
 
-Future<bool> showRefundDialog(BuildContext context, WidgetRef ref, Json order, int maxCents) async {
+String _points(int n) => n >= 1000 ? '${n ~/ 1000},${(n % 1000).toString().padLeft(3, '0')}' : '$n';
+
+Future<bool> showRefundDialog(BuildContext context, WidgetRef ref, Json order, int maxCents, {int alreadyRefundedCents = 0}) async {
   final ctx = ref.read(storeContextProvider)!;
   final manager = ctx.can(Perm.bigRefund);
   String scope = 'PARTIAL';
   String reason = 'ITEM_MISSING';
-  final start = manager ? maxCents : (maxCents < Perm.refundLeadCapCents ? maxCents : Perm.refundLeadCapCents);
+  final start = manager ? maxCents : leadRefundLeft(maxCents, alreadyRefundedCents);
   final amount = TextEditingController(text: (start / 100).toStringAsFixed(2));
   final points = TextEditingController(text: '300');
   final note = TextEditingController();
@@ -560,7 +649,7 @@ Future<bool> showRefundDialog(BuildContext context, WidgetRef ref, Json order, i
     context: context,
     builder: (c) => StatefulBuilder(
       builder: (c, set) {
-        final req = refundRequest(scope: scope, amountText: amount.text, pointsText: points.text, maxCents: maxCents, manager: manager);
+        final req = refundRequest(scope: scope, amountText: amount.text, pointsText: points.text, maxCents: maxCents, manager: manager, alreadyRefundedCents: alreadyRefundedCents);
         return AlertDialog(
           title: Text('Refund #${order['order_number']}'),
           content: SingleChildScrollView(
@@ -636,7 +725,7 @@ Future<bool> showRefundDialog(BuildContext context, WidgetRef ref, Json order, i
     ),
   );
   if (ok != true || !context.mounted) return false;
-  final req = refundRequest(scope: scope, amountText: amount.text, pointsText: points.text, maxCents: maxCents, manager: manager);
+  final req = refundRequest(scope: scope, amountText: amount.text, pointsText: points.text, maxCents: maxCents, manager: manager, alreadyRefundedCents: alreadyRefundedCents);
   if (req.amount == null) return false;
   final r = await act(
     context,

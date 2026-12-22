@@ -1,6 +1,7 @@
 // App state for the PCD app. It mirrors the design prototype: one "demo" record that every
 // screen reads and writes (bookings, RSVP, orders, dining, profile, family, credits), saved on
-// the device, plus who is signed in (Rachel, a Diamond member of The Cut, or Jordan, a guest).
+// the device, plus who is signed in (a member of The Cut). Guests without an account have a
+// guest session in LiveStore instead (lib/pcd/live.dart).
 import 'dart:async';
 import 'dart:convert';
 
@@ -104,6 +105,7 @@ class PcdStore extends Notifier<PcdState> {
   }
 
   void saveChats(List<Map<String, dynamic>> c) => _prefs?.setString(_kChat, jsonEncode(c.take(20).toList()));
+  void clearChats() => _prefs?.remove(_kChat);
 }
 
 final pcdProvider = NotifierProvider<PcdStore, PcdState>(PcdStore.new);
@@ -321,6 +323,9 @@ class BagStore extends Notifier<BagState> {
     ];
     _set(state.copy(bags: {...state.bags, store: list}));
   }
+
+  /// Every bag, offer and pending payment on this phone goes (signing out).
+  void clearAll() => _set(BagState(checkoutKey: newKey(), loaded: true));
 
   void clear(String store) => _set(state.copy(bags: {...state.bags}..remove(store)));
   void setPromo(String? code) => _set(state.copy(promo: code == null || code.trim().isEmpty ? null : code.trim().toUpperCase()));

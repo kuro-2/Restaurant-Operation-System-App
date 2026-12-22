@@ -109,10 +109,17 @@ void main() {
     expect(testPrefs.getBool('op.chime.muted'), isTrue);
   });
 
-  testWidgets('a runner has no Menu tab', (tester) async {
+  testWidgets('a runner ranks with kitchen staff, so gets the Menu tab', (tester) async {
     await pumpKitchen(tester, const Workspace(), api: FakeApi(), role: 'CURBSIDE_RUNNER');
-    expect(find.bySemanticsLabel('Menu'), findsNothing);
+    expect(find.bySemanticsLabel('Menu'), findsOneWidget);
     expect(find.bySemanticsLabel('Orders'), findsOneWidget);
+  });
+
+  testWidgets('a franchise owner signs in to the full workspace, not an empty screen', (tester) async {
+    await pumpKitchen(tester, const Workspace(), api: FakeApi(), role: 'FRANCHISE_OWNER');
+    for (final tab in ['Home', 'Orders', 'Menu', 'Guests', 'More']) {
+      expect(find.bySemanticsLabel(tab), findsOneWidget, reason: tab);
+    }
   });
 
   testWidgets('a full app rebuild (branding publish) keeps the tablet on Orders', (tester) async {

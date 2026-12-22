@@ -252,7 +252,7 @@ class Segments extends StatelessWidget {
 
 /// Filter / option chip.
 class Chip2 extends StatelessWidget {
-  const Chip2(this.label, {super.key, required this.on, this.onTap, this.h = 40, this.size = 14, this.pad = 16, this.w = w5});
+  const Chip2(this.label, {super.key, required this.on, this.onTap, this.h = 44, this.size = 14, this.pad = 16, this.w = w5});
   final String label;
   final bool on;
   final VoidCallback? onTap;
@@ -279,7 +279,7 @@ class Chip2 extends StatelessWidget {
 
 /// Horizontal list of chips with the design's spacing.
 class ChipRow extends StatelessWidget {
-  const ChipRow({super.key, required this.items, required this.value, required this.onPick, this.pad = 20, this.h = 40, this.size = 14});
+  const ChipRow({super.key, required this.items, required this.value, required this.onPick, this.pad = 20, this.h = 44, this.size = 14});
   final List<String> items;
   final String? value;
   final ValueChanged<String> onPick;
@@ -358,7 +358,7 @@ class BackBtn extends StatelessWidget {
           width: size,
           height: size,
           alignment: Alignment.center,
-          decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: C.border), color: const Color(0xB8171717)),
+          decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: C.border), color: C.card.withValues(alpha: 0.72)),
           child: Ic(Ic.chevronLeft, size: 18),
         ),
       );
@@ -616,17 +616,23 @@ Future<T?> pcdSheet<T>(BuildContext context, Widget Function(BuildContext) build
       ),
     );
 
-/// Short confirmation toast.
+/// How long a toast stays up: a short confirmation goes after 2 seconds; a longer message (what
+/// happened to a deposit or a refund) stays long enough to read and has an OK to close it.
+Duration toastDuration(String msg) => msg.length > 60 ? const Duration(seconds: 10) : const Duration(seconds: 2);
+
+/// Confirmation toast.
 void toast(BuildContext context, String msg) {
+  final long = msg.length > 60;
   ScaffoldMessenger.of(context)
     ..hideCurrentSnackBar()
     ..showSnackBar(SnackBar(
-      content: Tx(msg, size: 13, c: C.bg, w: w5),
+      content: Semantics(liveRegion: true, child: Tx(msg, size: 13, c: C.bg, w: w5, h: 1.4)),
       backgroundColor: C.ink,
       behavior: SnackBarBehavior.floating,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-      duration: const Duration(seconds: 2),
+      duration: toastDuration(msg),
+      action: long ? SnackBarAction(label: 'OK', textColor: C.bg, onPressed: () {}) : null,
     ));
 }
 
@@ -667,7 +673,7 @@ class Header extends StatelessWidget {
   final Widget? trailing;
   @override
   Widget build(BuildContext context) => Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        if (back) ...[BackBtn(onTap: onBack, size: 40), const SizedBox(width: 12)],
+        if (back) ...[BackBtn(onTap: onBack), const SizedBox(width: 12)],
         Expanded(
           child: Padding(
             padding: EdgeInsets.zero,
