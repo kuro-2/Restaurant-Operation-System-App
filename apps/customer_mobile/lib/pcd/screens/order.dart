@@ -1,20 +1,29 @@
-// Order: carry out, delivery and gift cards. The menu, prices and options are the restaurant's own
-// (read from Toast); the bag is priced by the backend (offers, points, rewards, tax, tip); payment
-// goes through Toast hosted checkout, and once Toast confirms it the order is punched into Toast
-// and the live status follows the kitchen.
+// Order: carry out and delivery (and a link to the restaurant's own gift card page). The menu,
+// prices and options are the restaurant's own (read from Toast); the bag is priced by the backend
+// (offers, points, rewards, tax, tip); payment goes through Toast hosted checkout, and once Toast
+// confirms it the order is punched into Toast and the live status follows the kitchen.
+//
+// The bag lives in bagProvider (one bag per restaurant, saved on the device), so switching tabs,
+// signing in or restarting the app never loses it. An order whose payment Toast has not confirmed
+// yet is remembered too, so the guest is never asked to pay for the same food twice.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
-import 'package:api_contracts/api_contracts.dart' show BootData, Json, QsrApiException, asJson, asJsonList;
+import 'package:api_contracts/api_contracts.dart' show BootData, Json, QsrApiException, StoreInfo, asInt, asJson, asJsonList;
 import 'package:concierge_engine/concierge_engine.dart' show tokens;
+import 'package:design_tokens_kit/design_tokens_kit.dart' show DietMark;
+import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:http/http.dart' as http;
+import 'package:intl/intl.dart' show DateFormat;
 import 'package:material_ui/material_ui.dart';
-import 'package:uuid/uuid.dart';
+import 'package:toast_modifier_engine/toast_modifier_engine.dart' show ModifierEngine, ModifierGroup, Selection;
+import 'package:url_launcher/url_launcher.dart';
 
 import '../checkout.dart';
+import '../data.dart' show storeDirectoryProvider;
 import '../live.dart';
 import '../state.dart';
 import '../ui.dart';
@@ -32,27 +41,82 @@ class _Item {
         cal = (j['calories'] as num?)?.toInt(),
         groupId = j['group_id'] as String?,
         mods = [for (final m in (j['modifier_group_ids'] as List? ?? const [])) '$m'],
-        soldOut = j['stock_status'] == 'OUT_OF_STOCK';
+        diet = [for (final d in (j['diet'] as List? ?? const [])) '$d'],
+        allergens = [for (final a in (j['allergens'] as List? ?? const [])) '$a'],
+        soldOut = j['stock_status'] == 'OUT_OF_STOCK',
+        availableNow = j['available_now'] != false,
+        availableLabel = '${j['available_label'] ?? ''}'.trim(),
+        priceIsFrom = j['price_is_from'] == true;
   final Json j;
   final String id, name, img, desc;
   final int price;
   final int? cal;
   final String? groupId;
-  final List<String> mods;
+  final List<String> mods, diet, allergens;
   final bool soldOut;
+
+  /// Served right now (the restaurant's serving hours for this dish, e.g. lunch only).
+  final bool availableNow;
+
+  /// "Served 11 AM–3 PM" (empty = whenever the restaurant is open).
+  final String availableLabel;
+
+  /// The price is the smallest size: shown as "from $27".
+  final bool priceIsFrom;
+
+  String priceText(String Function(num) money) => priceIsFrom ? 'from ${money(price)}' : money(price);
+
+  /// "Lunch Box is served 11 AM–3 PM." (the server says the same if it is ordered outside them).
+  String get servedLine {
+    final l = availableLabel.trim();
+    if (l.isEmpty) return '$name isn\'t served right now.';
+    return '$name is ${l[0].toLowerCase()}${l.substring(1)}${l.endsWith('.') ? '' : '.'}';
+  }
 }
 
-/// One line in the bag: an item with its chosen options.
-class _Line {
-  _Line({required this.item, required this.qty, required this.selections, required this.summary, required this.unit});
-  final _Item item;
-  int qty;
-  final List<Json> selections;
-  final String summary;
-  final int unit;
-  String get key => '${item.id}|${jsonEncode(selections)}';
-  Json toPayload() => {'catalog_item_id': item.id, 'quantity': qty, 'selections': selections};
+/// The store's checkout state from customer_boot (stores[].state): checkout_mode is OFF,
+/// SIMULATED, SANDBOX or PRODUCTION; pay_at_counter is true only when checkout is OFF and the store
+/// does pickup.
+Json storeCheckoutState(BootData? b, String storeId) {
+  if (b == null) return const {};
+  final st = asJsonList(b.raw['stores']).where((x) => x['id'] == storeId).firstOrNull;
+  return st == null ? const {} : asJson(st['state']);
 }
+
+/// Pickup can be paid at the counter, known before the guest tries to pay.
+bool payAtCounterUpFront(BootData? b, String storeId) => storeCheckoutState(b, storeId)['pay_at_counter'] == true;
+
+/// What place_order / get_order say about the money (payment_state).
+String paymentStateLine(Json o) => switch ('${o['payment_state'] ?? ''}') {
+      'PAID' => 'Paid through Toast.',
+      'PAY_AT_COUNTER' => 'You pay at the counter when you pick it up.',
+      'AWAITING_PAYMENT' => 'Waiting for Toast to confirm your payment.',
+      'REFUNDED' => 'Refunded to your card.',
+      'NOT_PAID' => 'Not paid. Nothing was charged.',
+      'NOTHING_DUE' => 'Nothing to pay on this order.',
+      _ => 'Paid through Toast.',
+    };
+
+/// The first pickup time a closed restaurant offers ("Tomorrow · 11:00 AM"), or null.
+final nextOpenProvider = FutureProvider.autoDispose.family<String?, String>((ref, storeId) async {
+  for (var d = 0; d < 3; d++) {
+    try {
+      final j = await api.pickupSlots(storeId, dayOffset: d);
+      final s = asJsonList(j['slots']).where((s) => s['full'] != true).firstOrNull;
+      if (s != null) return '${dayName(d)} · ${s['label']}';
+    } catch (_) {
+      return null;
+    }
+  }
+  return null;
+});
+
+/// Today, Tomorrow, then "Fri 26".
+String dayName(int d) => switch (d) {
+      0 => 'Today',
+      1 => 'Tomorrow',
+      _ => DateFormat('EEE d').format(DateTime.now().add(Duration(days: d))),
+    };
 
 class OrderScreen extends ConsumerStatefulWidget {
   const OrderScreen({super.key, this.start, this.storeId});
@@ -63,85 +127,113 @@ class OrderScreen extends ConsumerStatefulWidget {
 }
 
 class _OrderState extends ConsumerState<OrderScreen> {
-  String mode = 'Carry Out', screen = 'menu', amt = '\$100', gfor = 'For Me';
-  String? storeId, ai, aiQ, giftTo, err, promo;
-  final lines = <_Line>[];
-  int? tipPct;
-  bool usePoints = false, busy = false;
-  String? rewardId;
-  String checkoutKey = const Uuid().v4();
-  final aiIn = TextEditingController(), giftName = TextEditingController(), notes = TextEditingController(), promoIn = TextEditingController();
+  String screen = 'menu';
+  String? ai, aiQ, err, promoMsg;
+  bool busy = false;
+
+  /// The restaurant told us its online payment (Toast checkout) is off, so pickup orders can be
+  /// paid at the counter. Only ever offered when the server says so, and never for delivery:
+  /// up front from customer_boot (store state checkout_mode 'OFF' / pay_at_counter), or from a
+  /// place_order answer.
+  String? counterStore;
+  bool get counterOk => !isDel && (counterStore == sid || payAtCounterUpFront(ref.read(bootProvider(sid)).value, sid));
+
+  /// What the server said about a payment that is still being checked (still_open on cancel).
+  String? pendingNote;
+  final aiIn = TextEditingController(), notes = TextEditingController(), promoIn = TextEditingController();
   final addr = TextEditingController(), city = TextEditingController(text: 'West Bloomfield'), zip = TextEditingController();
   Json? delivery; // {line1, city, state, zip, lat, lng}
   Json? placed; // the order being tracked
   StreamSubscription<Json>? _watch;
+  Timer? _tick;
   Future<Json>? _quote;
   String _quoteKey = '';
+
+  BagState get bag => ref.read(bagProvider);
+  BagStore get bagN => ref.read(bagProvider.notifier);
 
   @override
   void initState() {
     super.initState();
-    storeId = widget.storeId;
-    if (widget.start == 'track') {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
+    final n = ref.read(bagProvider.notifier);
+    n.ready.then((_) {
+      if (!mounted) return;
+      if (widget.storeId != null) n.setStore(widget.storeId!);
+      promoIn.text = ref.read(bagProvider).promo ?? '';
+      if (widget.start == 'track') {
         final a = ref.read(liveProvider).activeOrder;
         if (a != null) _track(a);
-      });
-    }
+      }
+      _checkPending(reopen: false);
+    });
   }
 
   @override
   void dispose() {
     _watch?.cancel();
-    for (final c in [aiIn, giftName, notes, promoIn, addr, city, zip]) {
+    _tick?.cancel();
+    for (final c in [aiIn, notes, promoIn, addr, city, zip]) {
       c.dispose();
     }
     super.dispose();
   }
 
   List<Venue> get orderable => venues().where((v) => v.storeId != null && !v.soon).toList();
-  Venue get venue => orderable.firstWhere((v) => v.storeId == storeId, orElse: () => orderable.first);
-  String get sid => storeId ?? venue.storeId!;
+  String get sid {
+    final id = bag.storeId;
+    return orderable.any((v) => v.storeId == id) ? id! : orderable.first.storeId!;
+  }
+
+  Venue get venue => orderable.firstWhere((v) => v.storeId == sid, orElse: () => orderable.first);
+  String get giftUrl => giftCardUrl() ?? '';
+  List<String> get modes {
+    final cfg = brandStore.config;
+    return [
+      if (cfg.feature('pickup')) 'Carry Out',
+      if (cfg.feature('delivery')) 'Delivery',
+      // Gift cards are sold on the restaurant's own (Toast) gift card page; the app never pretends to sell one.
+      if (giftCardUrl() != null) 'Gift Card',
+    ];
+  }
+
+  String get mode => modes.contains(bag.mode) ? bag.mode : (modes.firstOrNull ?? 'Carry Out');
   bool get isDel => mode == 'Delivery';
-  int get count => lines.fold(0, (n, l) => n + l.qty);
-  int get sub => lines.fold(0, (n, l) => n + l.unit * l.qty);
-  int qtyOf(String itemId) => lines.where((l) => l.item.id == itemId).fold(0, (n, l) => n + l.qty);
+  List<BagLine> get lines => bag.lines(sid);
+  int get count => bag.count(sid);
+  int get sub => bag.subtotal(sid);
+  int qtyOf(String itemId) => lines.where((l) => l.itemId == itemId).fold(0, (n, l) => n + l.qty);
+  String? get guestToken {
+    final l = ref.read(liveProvider);
+    return l.signedIn ? null : l.guestToken;
+  }
+
+  Duration _anim(int ms) => MediaQuery.disableAnimationsOf(context) ? Duration.zero : Duration(milliseconds: ms);
 
   void _pickStore(String id) {
-    if (id == storeId) return;
-    if (lines.isNotEmpty) {
-      toast(context, 'Your bag was for ${venue.name}. It\'s been cleared.');
-      lines.clear();
-    }
+    if (id == sid) return;
+    final had = count > 0 ? venue.name : null;
+    bagN.setStore(id);
+    promoIn.clear();
     setState(() {
-      storeId = id;
+      err = null;
+      delivery = null;
+      promoMsg = null;
       _quote = null;
     });
+    if (had != null) toast(context, 'Your $had bag is saved for later.');
   }
 
   // ---------------------------------------------------------------- bag
 
   void _addLine(_Item it, List<Json> sel, String summary, int unit, {int qty = 1}) {
-    final l = _Line(item: it, qty: qty, selections: sel, summary: summary, unit: unit);
-    final same = lines.where((x) => x.key == l.key).firstOrNull;
-    setState(() {
-      if (same != null) {
-        same.qty += qty;
-      } else {
-        lines.add(l);
-      }
-      _quote = null;
-    });
+    bagN.add(sid, BagLine(itemId: it.id, name: it.name, img: it.img, qty: qty, unit: unit, selections: sel, summary: summary));
+    setState(() => _quote = null);
   }
 
-  void _setQty(_Line l, int q) => setState(() {
-        if (q <= 0) {
-          lines.remove(l);
-        } else {
-          l.qty = q;
-        }
-        _quote = null;
-      });
+  void _setQty(BagLine l, int q) {
+    bagN.setQty(sid, l.key, q);
+    setState(() => _quote = null);
+  }
 
   /// Adds an item, asking for its options first when it has any.
   Future<void> _add(_Item it, BootData boot) async {
@@ -149,102 +241,27 @@ class _OrderState extends ConsumerState<OrderScreen> {
       toast(context, '${it.name} is sold out right now.');
       return;
     }
-    final groups = [
-      for (final g in boot.raw['modifier_groups'] as List? ?? const [])
-        if (it.mods.contains((g as Map)['id'])) asJson(g),
-    ]..sort((a, b) => it.mods.indexOf(a['id'] as String).compareTo(it.mods.indexOf(b['id'] as String)));
-    if (groups.isEmpty) {
+    // outside its serving hours it can only go on an order for a later time (the server checks it)
+    if (!it.availableNow && bag.scheduledFor == null) {
+      toast(context, '${it.servedLine} Pick a later time to order it ahead.');
+      return;
+    }
+    final engine = boot.engine;
+    if (!it.mods.any((g) => engine.group(g) != null)) {
       _addLine(it, const [], '', it.price);
       return;
     }
-    final picked = <String, Set<String>>{
-      for (final g in groups) g['id'] as String: {for (final o in (g['options'] as List? ?? const [])) if ((o as Map)['is_default'] == true) o['id'] as String},
-    };
     await pcdSheet<void>(
       context,
-      (c) => StatefulBuilder(builder: (c, set) {
-        int unit = it.price;
-        final names = <String>[];
-        for (final g in groups) {
-          for (final o in (g['options'] as List? ?? const [])) {
-            final oj = asJson(o);
-            if (picked[g['id']]!.contains(oj['id'])) {
-              unit += (oj['price_cents'] as num?)?.toInt() ?? 0;
-              names.add(oj['name'] as String);
-            }
-          }
-        }
-        String? missing;
-        for (final g in groups) {
-          final n = picked[g['id']]!.length;
-          final mn = (g['min'] as num?)?.toInt() ?? 0;
-          if (n < mn) missing ??= RegExp(r'^(choose|pick|select)', caseSensitive: false).hasMatch('${g['name']}') ? '${g['name']}' : 'Choose ${mn == 1 ? 'a' : '$mn'} ${(g['name'] as String).toLowerCase()}';
-        }
-        return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          if (it.img.isNotEmpty) ...[Pic(it.img, h: 150, w: double.infinity, r: 16), const SizedBox(height: 14)],
-          DotTitle(it.name, size: 22, h: 1.25),
-          if (it.desc.isNotEmpty) ...[const SizedBox(height: 6), Tx(it.desc, size: 13, c: C.mute, h: 1.45)],
-          for (final g in groups) ...[
-            const SizedBox(height: 16),
-            Row(children: [
-              Expanded(child: Kicker('${g['name']}')),
-              Tx(((g['min'] as num?) ?? 0) > 0 ? 'Required' : 'Optional', size: 11, c: ((g['min'] as num?) ?? 0) > 0 ? C.red : C.dim),
-            ]),
-            const SizedBox(height: 6),
-            for (final o in (g['options'] as List? ?? const []))
-              Builder(builder: (_) {
-                final oj = asJson(o);
-                final on = picked[g['id']]!.contains(oj['id']);
-                final mx = (g['max'] as num?)?.toInt() ?? 1;
-                final price = (oj['price_cents'] as num?)?.toInt() ?? 0;
-                return Tap(
-                  onTap: () => set(() {
-                    final s = picked[g['id']]!;
-                    if (on) {
-                      s.remove(oj['id']);
-                    } else {
-                      if (mx == 1) s.clear();
-                      if (mx == 0 || s.length < mx || mx == 1) s.add(oj['id'] as String);
-                    }
-                  }),
-                  label: '${oj['name']}',
-                  child: Container(
-                    constraints: const BoxConstraints(minHeight: 46),
-                    decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: C.line))),
-                    child: Row(children: [
-                      Container(
-                        width: 20,
-                        height: 20,
-                        decoration: BoxDecoration(
-                          shape: mx == 1 ? BoxShape.circle : BoxShape.rectangle,
-                          borderRadius: mx == 1 ? null : BorderRadius.circular(5),
-                          color: on ? C.ink : Colors.transparent,
-                          border: Border.all(color: on ? C.ink : C.border, width: 2),
-                        ),
-                        child: on && mx != 1 ? Center(child: Tx('✓', size: 12, w: w7, c: C.bg, h: 1)) : null,
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(child: Tx('${oj['name']}', size: 14)),
-                      if (price != 0) Tx('+${cents(price)}', size: 13, c: C.dim),
-                    ]),
-                  ),
-                );
-              }),
-          ],
-          const SizedBox(height: 18),
-          if (missing != null) Padding(padding: const EdgeInsets.only(bottom: 10), child: Tx(missing, size: 12, c: C.dim, align: TextAlign.center)),
-          Pill('Add · ${cents(unit)}', onTap: missing != null
-              ? null
-              : () {
-                  final sel = [
-                    for (final g in groups)
-                      for (final o in picked[g['id']]!) {'group_id': g['id'], 'option_id': o},
-                  ];
-                  _addLine(it, sel, names.join(', '), unit);
-                  Navigator.pop(c);
-                }),
-        ]);
-      }),
+      (c) => _ItemSheet(
+        item: it,
+        engine: engine,
+        onAdd: (sel, summary, unit) {
+          _addLine(it, [for (final s in sel) s.toJson()], summary, unit);
+          Navigator.pop(c);
+        },
+      ),
+      root: true,
     );
   }
 
@@ -252,7 +269,7 @@ class _OrderState extends ConsumerState<OrderScreen> {
 
   /// Picks dishes from this restaurant's real menu for what the guest asked for.
   ({String text, List<_Item> items}) _craving(String query, List<_Item> menu) {
-    final avail = menu.where((i) => !i.soldOut).toList();
+    final avail = menu.where((i) => !i.soldOut && i.availableNow).toList();
     if (avail.isEmpty) return (text: 'The menu is still loading.', items: const []);
     final t = query.toLowerCase();
     final m = RegExp(r'for (\d+)').firstMatch(t);
@@ -289,17 +306,22 @@ class _OrderState extends ConsumerState<OrderScreen> {
 
   Json _payload() {
     final l = ref.read(liveProvider);
+    final b = bag;
+    final cfg = brandStore.config;
+    final note = notes.text.trim();
     return {
       'store_id': sid,
       'fulfillment_mode': isDel ? 'DELIVERY' : 'PICKUP',
-      'items': [for (final x in lines) x.toPayload()],
-      'tip_percent': tipPct ?? (brandStore.config.featureValue<num>('default_tip', 18)).toInt(),
-      if (promo != null && promo!.isNotEmpty) 'promo_code': promo,
-      if (rewardId != null) 'reward_id': rewardId,
-      if (usePoints && l.signedIn) 'redeem_points': l.points,
-      if (isDel && delivery != null) 'delivery': delivery,
+      'items': [for (final x in b.lines(sid)) x.toPayload()],
+      // no tip when the restaurant has tips switched off (the guest never saw a tip choice)
+      'tip_percent': cfg.feature('tips') ? (b.tipPct ?? cfg.featureValue<num>('default_tip', 18).toInt()) : 0,
+      if (b.promo != null) 'promo_code': b.promo,
+      if (b.rewardId != null && l.isMember) 'reward_id': b.rewardId,
+      if (b.usePoints && l.isMember) 'redeem_points': l.points,
+      if (b.scheduledFor != null) 'scheduled_for': b.scheduledFor,
+      if (isDel && delivery != null) 'delivery': {...delivery!, if (note.isNotEmpty) 'notes': note},
       if (!l.signedIn && l.guestToken != null) 'guest_token': l.guestToken,
-      if (notes.text.trim().isNotEmpty) 'special_instructions': notes.text.trim(),
+      if (note.isNotEmpty) 'special_instructions': note,
     };
   }
 
@@ -313,8 +335,30 @@ class _OrderState extends ConsumerState<OrderScreen> {
     return _quote!;
   }
 
+  /// A US mobile number as 10 digits, or null.
+  static String? phone10(String raw) {
+    var d = raw.replaceAll(RegExp(r'\D'), '');
+    if (d.length == 11 && d.startsWith('1')) d = d.substring(1);
+    return d.length == 10 ? d : null;
+  }
+
   Future<bool> _ensureGuest() async {
     if (ref.read(liveProvider).canTransact) return true;
+    if (!brandStore.config.feature('guest_checkout')) {
+      final go = await pcdSheet<bool>(
+        context,
+        (c) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          const DotTitle('Sign in to order', size: 22, h: 1.25),
+          const SizedBox(height: 6),
+          Tx('Ordering needs a ${brandStore.config.text('membership_name', 'The Cut')} account. Your bag stays right here while you sign in.', size: 13, c: C.dim, h: 1.45),
+          const SizedBox(height: 14),
+          Pill('Sign in', onTap: () => Navigator.pop(c, true)),
+        ]),
+        root: true,
+      );
+      if (go == true && mounted) context.go('/cut');
+      return false;
+    }
     final name = TextEditingController(), phone = TextEditingController(), email = TextEditingController();
     String? e;
     final ok = await pcdSheet<bool>(
@@ -330,64 +374,163 @@ class _OrderState extends ConsumerState<OrderScreen> {
           Field(controller: phone, hint: 'Mobile number', h: 48, keyboard: TextInputType.phone, autofill: const [AutofillHints.telephoneNumberNational]),
           const SizedBox(height: 10),
           Field(controller: email, hint: 'Email for the receipt (optional)', h: 48, keyboard: TextInputType.emailAddress, autofill: const [AutofillHints.email]),
-          if (e != null) Padding(padding: const EdgeInsets.only(top: 10), child: Tx(e!, size: 13, c: C.red)),
+          if (e != null) Padding(padding: const EdgeInsets.only(top: 10), child: Semantics(liveRegion: true, child: Tx(e!, size: 13, c: C.red))),
           const SizedBox(height: 14),
           Pill('Continue', onTap: () async {
-            if (name.text.trim().length < 2 || phone.text.replaceAll(RegExp(r'\D'), '').length < 10) {
+            final p = phone10(phone.text);
+            if (name.text.trim().length < 2 || p == null) {
               set(() => e = 'Enter a name and a 10-digit mobile number.');
               return;
             }
             try {
-              await ref.read(liveProvider.notifier).continueAsGuest(name: name.text.trim(), phone: phone.text.trim(), email: email.text.trim().isEmpty ? null : email.text.trim());
+              await ref.read(liveProvider.notifier).continueAsGuest(name: name.text.trim(), phone: p, email: email.text.trim().isEmpty ? null : email.text.trim());
               if (c.mounted) Navigator.pop(c, true);
             } catch (x) {
-              set(() => e = QsrApiException.from(x).friendly);
+              if (c.mounted) set(() => e = QsrApiException.from(x).friendly);
             }
           }),
           const SizedBox(height: 10),
           Pill('Sign in instead', outline: true, onTap: () {
             Navigator.pop(c, false);
-            context.go('/cut');
+            context.go('/cut'); // the bag is saved, so it is here when they come back
           }),
         ]),
       ),
+      root: true,
     );
     return ok == true;
   }
 
-  Future<void> _place(Json q) async {
-    if (!await _ensureGuest()) return;
+  Json? _checkoutOf(Json o) {
+    if (o['checkout'] is Map) return asJson(o['checkout']);
+    final p = bag.pending;
+    if (p != null && p['order_id'] == o['id'] && p['checkout'] is Map) return asJson(p['checkout']);
+    return null;
+  }
+
+  Future<void> _place(Json q, {bool counter = false}) async {
+    if (busy) return; // a double tap places one order
     setState(() {
       busy = true;
       err = null;
-      _quote = null;
     });
     try {
-      final payload = {..._payload(), 'idempotency_key': checkoutKey, 'expected_total_cents': q['total_cents'], 'payment': {'method_label': 'Toast checkout'}};
-      final o = await api.placeOrder(payload);
-      Json? order = o;
-      if (o['checkout'] is Map && mounted) {
-        final cs = await runToastCheckout(context, asJson(o['checkout']), title: '${venue.name} · ${count == 1 ? '1 item' : '$count items'}');
-        if (cs?['status'] != 'PAID') {
-          setState(() {
-            err = switch (cs?['status']) {
-              'CANCELLED' || null => 'Payment cancelled. Your bag is still here.',
-              'PENDING' || 'OPEN' || 'CREATED' => 'The payment wasn\'t finished, so the order wasn\'t sent. Your bag is still here.',
-              _ => 'The payment didn\'t go through, so the order wasn\'t sent. Nothing was charged.',
-            };
-            checkoutKey = const Uuid().v4();
-          });
-          return;
-        }
-        order = await api.order(o['id'] as String, guestToken: ref.read(liveProvider).signedIn ? null : ref.read(liveProvider).guestToken);
+      if (!await _ensureGuest()) return;
+      if (!mounted) return;
+      final store = sid;
+      final title = '${venue.name} · ${count == 1 ? '1 item' : '$count items'}';
+      final base = {
+        ..._payload(),
+        'expected_total_cents': q['total_cents'],
+        'payment': counter ? {'method': 'PAY_AT_COUNTER', 'method_label': 'Pay at the counter'} : {'method_label': 'Toast checkout'},
+      };
+      var o = await api.placeOrder({...base, 'idempotency_key': bag.checkoutKey});
+      var checkout = _checkoutOf(o);
+      if (checkout == null && o['idempotent_replay'] == true && const {'PENDING_PAYMENT', 'CANCELLED', 'EXPIRED'}.contains(o['status'])) {
+        // An earlier try reached the restaurant, but its payment page never reached this phone
+        // (or it has timed out). Nobody could pay on it, so start a fresh one.
+        bagN.renewKey();
+        o = await api.placeOrder({...base, 'idempotency_key': bag.checkoutKey});
+        checkout = _checkoutOf(o);
       }
-      lines.clear();
-      checkoutKey = const Uuid().v4();
-      unawaited(ref.read(liveProvider.notifier).refresh(quiet: true));
-      _track(order);
+      if (!mounted) return;
+      if (o['status'] == 'PENDING_PAYMENT') {
+        if (checkout == null) {
+          bagN.renewKey();
+          throw const QsrApiException('We couldn\'t open the payment page. Nothing was charged. Please try again.');
+        }
+        bagN.setPending({'order_id': o['id'], 'store_id': store, 'title': title, 'checkout': checkout, 'order': ({...o}..remove('checkout'))});
+        final cs = await runToastCheckout(context, checkout, title: title);
+        if (!mounted) return; // the saved pending order is checked when the screen opens again
+        _settle(o, cs, store);
+        return;
+      }
+      if (const {'CANCELLED', 'REFUNDED'}.contains(o['status'])) {
+        bagN.renewKey();
+        throw const QsrApiException('That order didn\'t go through. Nothing was charged. Please try again.');
+      }
+      _done(o, store); // nothing left to pay (points or a reward covered it)
     } catch (e) {
       final x = QsrApiException.from(e);
-      setState(() => err = x.friendly);
+      if (mounted) {
+        setState(() {
+          err = x.friendly;
+          _quote = null; // a changed price shows the new total
+          // the server's word that online payment is off here: pickup can be paid at the counter
+          if (x.friendly.toLowerCase().contains('pay at the counter')) counterStore = sid;
+          if (x.friendly.toLowerCase().contains('takes payment online')) counterStore = null;
+        });
+      }
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  /// Acts on what Toast said about an order's payment.
+  void _settle(Json o, Json? cs, String store) {
+    switch (payOutcome(cs)) {
+      case PayOutcome.paid:
+        _done({...o, 'status': 'RECEIVED', ...asJson(cs?['order'])}..remove('checkout'), store);
+      case PayOutcome.notPaid:
+        bagN.setPending(null);
+        bagN.renewKey();
+        // a payment that arrived late, or didn't match, is refunded: the server explains it
+        final refunded = cs?['late_payment'] != null || cs?['refund'] != null;
+        setState(() {
+          pendingNote = null;
+          err = refunded && '${cs?['message'] ?? ''}'.isNotEmpty
+              ? '${cs!['message']} Your bag is still here.'
+              : switch (cs?['status']) {
+                  'CANCELLED' => 'Payment cancelled. Your bag is still here.',
+                  'EXPIRED' => 'The payment page timed out. Nothing was charged. Your bag is still here.',
+                  _ => _notSent('${cs?['message'] ?? ''}'),
+                };
+        });
+      case PayOutcome.unsure:
+        // Toast hasn't answered yet: keep the same order (and key) and never ask to pay twice.
+        setState(() {
+          err = null;
+          pendingNote = cs?['still_open'] == true && cs?['message'] != null ? '${cs!['message']}' : null;
+        });
+    }
+  }
+
+  static String _notSent(String said) {
+    final why = said.trim().isEmpty ? 'The payment didn\'t go through, so the order wasn\'t sent.' : said.trim();
+    return why.contains('Nothing was charged') ? why : '$why Nothing was charged.';
+  }
+
+  void _done(Json o, String store) {
+    pendingNote = null;
+    bagN.ordered(store);
+    promoIn.clear();
+    notes.clear();
+    HapticFeedback.mediumImpact();
+    unawaited(ref.read(liveProvider.notifier).refresh(quiet: true));
+    _track(o);
+  }
+
+  /// Checks an order whose payment Toast had not confirmed. With [reopen] the payment sheet comes
+  /// back (to finish paying, or to see Toast's answer).
+  Future<void> _checkPending({bool reopen = true}) async {
+    final p = bag.pending;
+    if (p == null || busy) return;
+    setState(() {
+      busy = true;
+      err = null;
+    });
+    try {
+      final checkout = asJson(p['checkout']);
+      var cs = await recheckCheckout(checkout);
+      if (!mounted) return;
+      if (payOutcome(cs) == PayOutcome.unsure && reopen) {
+        cs = await runToastCheckout(context, cs, title: '${p['title'] ?? 'Your order'}') ?? cs;
+        if (!mounted) return;
+      }
+      final o = p['order'] is Map ? asJson(p['order']) : <String, dynamic>{'id': p['order_id']};
+      _settle(o, cs, '${p['store_id']}');
+    } catch (e) {
+      if (mounted && reopen) setState(() => err = QsrApiException.from(e).friendly);
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -395,15 +538,35 @@ class _OrderState extends ConsumerState<OrderScreen> {
 
   void _track(Json o) {
     _watch?.cancel();
+    _tick?.cancel();
+    final del = o['fulfillment_mode'] == 'DELIVERY';
+    bagN.setMode(del ? 'Delivery' : 'Carry Out');
     setState(() {
       placed = o;
       screen = 'placed';
-      mode = o['fulfillment_mode'] == 'DELIVERY' ? 'Delivery' : 'Carry Out';
     });
-    final l = ref.read(liveProvider);
-    _watch = api.watchOrder(o['id'] as String, guestToken: l.signedIn ? null : l.guestToken).listen((j) {
-      if (mounted) setState(() => placed = {...?placed, ...j});
+    // keeps "ready in about N min" current
+    _tick = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (mounted && screen == 'placed') setState(() {});
+    });
+    _watch = api.watchOrder(o['id'] as String, guestToken: ref.read(liveProvider).guestTokenFor(o['id'] as String?)).listen((j) {
+      if (!mounted) return;
+      final before = placed?['status'];
+      setState(() => placed = {...?placed, ...j});
+      if (before != 'READY' && j['status'] == 'READY') {
+        HapticFeedback.heavyImpact();
+        toast(context, del ? 'Your order is on the way.' : 'Your order is ready for pickup.');
+      }
     }, onError: (_) {});
+  }
+
+  void _stopTracking() {
+    _watch?.cancel();
+    _tick?.cancel();
+    setState(() {
+      placed = null;
+      screen = 'menu';
+    });
   }
 
   int get lvl => switch (placed?['status']) {
@@ -412,6 +575,177 @@ class _OrderState extends ConsumerState<OrderScreen> {
         'COMPLETED' => 3,
         _ => 0,
       };
+
+  // ---------------------------------------------------------------- order again
+
+  /// Puts a past order back in the bag (at the restaurant it came from), at today's prices.
+  Future<void> _reorder(Json o) async {
+    if (busy) return;
+    setState(() {
+      busy = true;
+      err = null;
+    });
+    try {
+      final full = await api.order('${o['id']}', guestToken: ref.read(liveProvider).guestTokenFor('${o['id']}'));
+      if (!mounted) return;
+      final st = asJson(full['store'])['id'] as String?;
+      final target = orderable.any((v) => v.storeId == st) ? st! : sid;
+      final b = await ref.read(bootProvider(target).future);
+      if (!mounted) return;
+      final menu = {for (final i in asJsonList(b.raw['items'])) '${i['id']}': _Item(i)};
+      final fromOrder = [
+        for (final i in asJsonList(full['items']))
+          if (i['is_reward'] != true && i['is_promo_free_item'] != true) i,
+      ];
+      final wanted = fromOrder.isNotEmpty ? fromOrder : asJsonList(o['reorder_items']);
+      bagN.setStore(target);
+      var added = 0;
+      final missing = <String>[];
+      for (final ri in wanted) {
+        final it = menu['${ri['catalog_item_id']}'];
+        final name = '${ri['name'] ?? it?.name ?? 'An item'}';
+        // the same rule as adding by hand: a dish outside its serving hours only for a later time
+        if (it == null || it.soldOut || (!it.availableNow && bag.scheduledFor == null)) {
+          missing.add(name);
+          continue;
+        }
+        final sel = [for (final s in (ri['selections'] as List? ?? const [])) Selection.fromJson(asJson(s))];
+        final r = b.engine.evaluate(it.mods, sel);
+        if (!r.isValid) {
+          missing.add(name);
+          continue;
+        }
+        bagN.add(target, BagLine(itemId: it.id, name: it.name, img: it.img, qty: math.max(1, asInt(ri['quantity'], 1)), unit: it.price + r.totalCents, selections: [for (final s in sel) s.toJson()], summary: r.summary));
+        added++;
+      }
+      if (!mounted) return;
+      if (added == 0) {
+        toast(context, 'Those dishes aren\'t on the menu right now.');
+        return;
+      }
+      toast(context, missing.isEmpty ? 'Added to your bag.' : 'Added to your bag. ${missing.join(', ')} ${missing.length == 1 ? 'isn\'t' : 'aren\'t'} available right now.');
+      setState(() {
+        _quote = null;
+        screen = 'checkout';
+      });
+    } catch (e) {
+      if (mounted) toast(context, QsrApiException.from(e).friendly);
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  static String _when(Object? iso) {
+    final t = DateTime.tryParse('${iso ?? ''}')?.toLocal();
+    return t == null ? '' : DateFormat('MMM d').format(t);
+  }
+
+  Future<void> _history() async {
+    final l = ref.read(liveProvider);
+    final pick = await pcdSheet<(String, Json)>(
+      context,
+      (c) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        const DotTitle('Your orders', size: 22, h: 1.25),
+        const SizedBox(height: 8),
+        if (l.orders.isEmpty) Tx('Your orders will show up here.', size: 14, c: C.mute),
+        for (final o in l.orders)
+          Container(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: C.line))),
+            child: Row(children: [
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Tx('${o['summary'] ?? 'Order #${o['order_number'] ?? ''}'}', size: 14, w: w6, max: 2),
+                  Tx([_when(o['placed_at']), cents((o['total_cents'] as num?) ?? 0), _statusText('${o['status']}', o['fulfillment_mode'] == 'DELIVERY')].where((e) => e.isNotEmpty).join(' · '), size: 12, c: C.dim),
+                ]),
+              ),
+              const SizedBox(width: 10),
+              if (identical(o, l.activeOrder))
+                Pill('Track', h: 44, size: 11, w: w7, ls: 1, expand: false, pad: 14, onTap: () => Navigator.pop(c, ('track', o)))
+              else if (asJsonList(o['reorder_items']).isNotEmpty && o['status'] != 'PENDING_PAYMENT')
+                Pill('Reorder', h: 44, size: 11, w: w7, ls: 1, expand: false, pad: 14, outline: true, onTap: () => Navigator.pop(c, ('reorder', o))),
+            ]),
+          ),
+      ]),
+      root: true,
+    );
+    if (pick == null || !mounted) return;
+    if (pick.$1 == 'track') {
+      _track(pick.$2);
+    } else {
+      await _reorder(pick.$2);
+    }
+  }
+
+  // ---------------------------------------------------------------- pickup time
+
+  /// Pick ASAP or a later time from the restaurant's open slots.
+  Future<void> _pickTime(StoreInfo? store) async {
+    final days = math.min(store?.maxScheduleDays ?? 7, 6);
+    var day = 0;
+    var slots = api.pickupSlots(sid, dayOffset: 0);
+    final pick = await pcdSheet<Json>(
+      context,
+      (c) => StatefulBuilder(
+        builder: (c, set) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          DotTitle(isDel ? 'Delivery time' : 'Pickup time', size: 22, h: 1.25),
+          const SizedBox(height: 6),
+          Tx('Choose a time and we\'ll have it ready.', size: 13, c: C.dim, h: 1.45),
+          const SizedBox(height: 14),
+          SizedBox(
+            height: 44,
+            child: ListView(scrollDirection: Axis.horizontal, clipBehavior: Clip.none, children: [
+              for (var d = 0; d <= days; d++)
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: Chip2(dayName(d), on: d == day, h: 44, size: 13, pad: 14, onTap: () => set(() {
+                        day = d;
+                        slots = api.pickupSlots(sid, dayOffset: d);
+                      })),
+                ),
+            ]),
+          ),
+          const SizedBox(height: 14),
+          FutureBuilder<Json>(
+            future: slots,
+            builder: (c, snap) {
+              if (snap.connectionState != ConnectionState.done) {
+                return const Padding(padding: EdgeInsets.all(20), child: Center(child: CircularProgressIndicator(strokeWidth: 2, color: C.ink)));
+              }
+              if (snap.hasError) return Tx(QsrApiException.from(snap.error!).friendly, size: 13, c: C.red);
+              final j = snap.data!;
+              final list = asJsonList(j['slots']);
+              final asap = j['asap'];
+              if (list.isEmpty && (day != 0 || asap == null)) return Tx('No times left on this day. Try another day.', size: 14, c: C.mute);
+              return Wrap(spacing: 8, runSpacing: 8, children: [
+                if (day == 0 && asap != null) Chip2('ASAP · about $asap min', on: bag.scheduledFor == null, h: 44, size: 13, pad: 14, onTap: () => Navigator.pop(c, {'asap': true})),
+                for (final s in list)
+                  Opacity(
+                    opacity: s['full'] == true ? 0.45 : 1,
+                    child: Chip2(
+                      s['full'] == true ? '${s['label']} · Full' : '${s['label']}',
+                      on: bag.scheduledFor == s['starts_at'],
+                      h: 44,
+                      size: 13,
+                      pad: 14,
+                      onTap: s['full'] == true ? null : () => Navigator.pop(c, {'at': s['starts_at'], 'label': '${dayName(day)} · ${s['label']}'}),
+                    ),
+                  ),
+              ]);
+            },
+          ),
+        ]),
+      ),
+      root: true,
+    );
+    if (pick == null || !mounted) return;
+    if (pick['asap'] == true) {
+      bagN.setSchedule(null, null);
+    } else {
+      bagN.setSchedule('${pick['at']}', '${pick['label']}');
+    }
+    setState(() => _quote = null);
+  }
 
   /// Turns a typed address into a map pin (needed to check the delivery area).
   Future<void> _locate() async {
@@ -430,6 +764,7 @@ class _OrderState extends ConsumerState<OrderScreen> {
       final hits = jsonDecode(r.body) as List;
       if (hits.isEmpty) throw const QsrApiException('We couldn\'t find that address. Check the street and ZIP.');
       final h = asJson(hits.first);
+      if (!mounted) return;
       setState(() {
         delivery = {
           'line1': addr.text.trim(),
@@ -438,12 +773,11 @@ class _OrderState extends ConsumerState<OrderScreen> {
           'zip': zip.text.trim(),
           'lat': double.parse('${h['lat']}'),
           'lng': double.parse('${h['lon']}'),
-          if (notes.text.trim().isNotEmpty) 'notes': notes.text.trim(),
         };
         _quote = null;
       });
     } catch (e) {
-      setState(() => err = e is QsrApiException ? e.friendly : 'We couldn\'t look up that address right now.');
+      if (mounted) setState(() => err = e is QsrApiException ? e.friendly : 'We couldn\'t look up that address right now.');
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -453,21 +787,26 @@ class _OrderState extends ConsumerState<OrderScreen> {
   Widget build(BuildContext context) {
     final s = ref.watch(pcdProvider);
     final l = ref.watch(liveProvider);
+    ref.watch(bagProvider);
     if (orderable.isEmpty) return const ColoredBox(color: C.bg);
     final act = placed == null ? l.activeOrder : null;
     return PopScope(
       canPop: screen == 'menu',
       onPopInvokedWithResult: (did, _) {
-        if (!did) setState(() => screen = 'menu');
+        if (did) return;
+        if (screen == 'placed') {
+          _stopTracking();
+        } else {
+          setState(() => screen = 'menu');
+        }
       },
       child: ColoredBox(
         color: C.bg,
         child: AnimatedSwitcher(
-          duration: const Duration(milliseconds: 220),
+          duration: _anim(220),
           child: switch (screen) {
             'checkout' => _checkout(context, l, key: const ValueKey('co')),
             'placed' => _placed(context, key: const ValueKey('pl')),
-            'gift' => _giftDone(context, key: const ValueKey('gd')),
             _ => _menu(context, s, l, act, key: const ValueKey('mn')),
           },
         ),
@@ -495,12 +834,7 @@ class _OrderState extends ConsumerState<OrderScreen> {
 
   Widget _menu(BuildContext context, PcdState s, Live l, Json? act, {Key? key}) {
     final cfg = brandStore.config;
-    final modes = [
-      if (cfg.feature('pickup')) 'Carry Out',
-      if (cfg.feature('delivery')) 'Delivery',
-      if (cfg.feature('gift_cards')) 'Gift Card',
-    ];
-    if (modes.isNotEmpty && !modes.contains(mode)) mode = modes.first;
+    final ms = modes;
     final nut = (s.profile['nutrition'] as String?) ?? 'Hide';
     final boot = ref.watch(bootProvider(sid));
     return ListView(
@@ -508,7 +842,7 @@ class _OrderState extends ConsumerState<OrderScreen> {
       padding: EdgeInsets.fromLTRB(20, topPad(context), 20, 16),
       children: [
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Expanded(child: Header('Order', sub: 'Pick up, get it delivered, or send a gift card.')),
+          Expanded(child: Header('Order', sub: ms.contains('Gift Card') ? 'Pick up, get it delivered, or send a gift card.' : (ms.contains('Delivery') ? 'Pick up or get it delivered.' : 'Order ahead for pickup.'))),
           if (cfg.feature('concierge')) _conciergeBtn(context),
         ]),
         const SizedBox(height: 12),
@@ -520,19 +854,19 @@ class _OrderState extends ConsumerState<OrderScreen> {
               Tx('${asJson(act['store'])['name'] ?? act['store_name'] ?? 'Your order'}', size: 15, w: w6),
               Tx('Order #${act['order_number'] ?? ''} · ${_statusText('${act['status']}', act['fulfillment_mode'] == 'DELIVERY')}', size: 12, c: C.dim),
               const SizedBox(height: 10),
-              Pill('Track', h: 40, size: 12, w: w7, ls: 1, onTap: () => _track(act)),
+              Pill('Track', h: 44, size: 12, w: w7, ls: 1, onTap: () => _track(act)),
             ]),
           ),
           const SizedBox(height: 12),
         ],
-        if (modes.length > 1) ...[_seg(modes, mode, (m) => setState(() => mode = m)), const SizedBox(height: 12)],
+        if (ms.length > 1) ...[_seg(ms, mode, (m) => bagN.setMode(m)), const SizedBox(height: 12)],
         if (mode != 'Gift Card') ...[
           Kicker(isDel ? 'Deliver From' : 'Pick Up From'),
           const SizedBox(height: 8),
           SizedBox(
-            height: 38,
+            height: 44,
             child: ListView(scrollDirection: Axis.horizontal, clipBehavior: Clip.none, children: [
-              for (final v in orderable) Padding(padding: const EdgeInsets.only(right: 8), child: Chip2(v.name, on: v.storeId == sid, h: 38, size: 13, pad: 14, onTap: () => _pickStore(v.storeId!))),
+              for (final v in orderable) Padding(padding: const EdgeInsets.only(right: 8), child: Chip2(v.name, on: v.storeId == sid, h: 44, size: 13, pad: 14, onTap: () => _pickStore(v.storeId!))),
             ]),
           ),
           const SizedBox(height: 12),
@@ -544,7 +878,7 @@ class _OrderState extends ConsumerState<OrderScreen> {
                 child: Column(children: [
                   Tx('The menu didn\'t load. ${QsrApiException.from(e).friendly}', size: 13, c: C.mute, align: TextAlign.center),
                   const SizedBox(height: 10),
-                  Pill('Try again', h: 40, size: 12, outline: true, onTap: () => ref.invalidate(bootProvider(sid))),
+                  Pill('Try again', h: 44, size: 12, outline: true, onTap: () => ref.invalidate(bootProvider(sid))),
                 ]),
               ),
             ],
@@ -556,12 +890,85 @@ class _OrderState extends ConsumerState<OrderScreen> {
     );
   }
 
+  /// Whether the restaurant takes orders now, and when it next does.
+  Widget _storePanel(StoreInfo? store, bool open) {
+    final b = bag;
+    final eta = store?.state.etaMinutes;
+    final next = open ? null : ref.watch(nextOpenProvider(sid)).value;
+    final line = b.scheduledLabel != null
+        ? (isDel ? 'Delivery ${b.scheduledLabel}' : 'Ready ${b.scheduledLabel}')
+        : (open ? (eta != null ? 'ASAP · about $eta min' : 'ASAP') : 'Not taking orders right now');
+    return Panel(
+      r: 14,
+      pad: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      child: Row(children: [
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Tx(isDel ? 'Delivery from ${venue.name}' : 'Pickup at ${venue.name}', size: 12, c: C.dim),
+            Semantics(liveRegion: !open, child: Tx(line, size: 15, w: w6, c: open || b.scheduledLabel != null ? C.ink : C.red)),
+            if (!open && b.scheduledLabel == null) ...[
+              if ((store?.state.reason ?? '').isNotEmpty && store!.state.reason != 'Closed now.') Tx(store.state.reason!, size: 12, c: C.mute),
+              Tx(next != null ? 'Next pickup: $next' : 'Check back soon.', size: 12, c: C.mute),
+            ],
+            if (store != null) Padding(padding: const EdgeInsets.only(top: 2), child: Tx(store.address, size: 12, c: C.mute)),
+          ]),
+        ),
+        const SizedBox(width: 10),
+        Tap(
+          onTap: () => _pickTime(store),
+          label: b.scheduledLabel != null ? 'Change the time' : 'Order for later',
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 44, minWidth: 44),
+            child: Center(widthFactor: 1, heightFactor: 1, child: Tx(b.scheduledLabel != null ? 'Change' : 'Later', size: 13, w: w6, deco: TextDecoration.underline)),
+          ),
+        ),
+      ]),
+    );
+  }
+
+  List<Widget> _orderAgain(Live l) {
+    final past = [
+      for (final o in l.orders)
+        if (!const {'PENDING_PAYMENT', 'CANCELLED'}.contains(o['status']) && asJsonList(o['reorder_items']).isNotEmpty) o,
+    ];
+    if (past.isEmpty) return const [];
+    return [
+      const SizedBox(height: 12),
+      Row(children: [
+        const Expanded(child: Kicker('Order Again')),
+        Tap(
+          onTap: _history,
+          label: 'All your orders',
+          child: ConstrainedBox(constraints: const BoxConstraints(minHeight: 44), child: Center(widthFactor: 1, heightFactor: 1, child: Tx('All orders', size: 12, c: C.dim, deco: TextDecoration.underline))),
+        ),
+      ]),
+      for (final o in past.take(2))
+        Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: Panel(
+            r: 14,
+            pad: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            child: Row(children: [
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Tx('${o['summary'] ?? ''}', size: 14, w: w6, max: 2),
+                  Tx([_when(o['placed_at']), cents((o['total_cents'] as num?) ?? 0)].where((e) => e.isNotEmpty).join(' · '), size: 12, c: C.dim),
+                ]),
+              ),
+              const SizedBox(width: 10),
+              Pill('Reorder', h: 44, size: 11, w: w7, ls: 1, expand: false, pad: 14, outline: true, onTap: busy ? null : () => _reorder(o)),
+            ]),
+          ),
+        ),
+    ];
+  }
+
   List<Widget> _menuBody(BuildContext context, BootData b, Live l, String nut) {
     final items = [for (final i in asJsonList(b.raw['items'])) _Item(i)];
     final groups = asJsonList(b.raw['groups']);
     final store = b.stores.where((x) => x.id == sid).firstOrNull;
     final open = store?.state.accepting ?? true;
-    final eta = store?.state.etaMinutes;
+    final avoid = {for (final a in (l.profile?['allergens'] as List? ?? const [])) '$a'.toLowerCase()};
     final custom = aiQ == null ? null : _craving(aiQ!, items);
     final usual = _craving('favorite signature', items);
     final reply = custom?.text ??
@@ -577,20 +984,10 @@ class _OrderState extends ConsumerState<OrderScreen> {
       for (final o in asJsonList(b.raw['offers']))
         if (o['source'] != 'TOAST') o,
     ];
+    final canGo = open || bag.scheduledFor != null;
     return [
-      Panel(
-        r: 14,
-        pad: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        child: Row(children: [
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Tx(isDel ? 'Delivery from ${venue.name}' : 'Pickup at ${venue.name}', size: 12, c: C.dim),
-              Tx(open ? (eta != null ? 'ASAP · about $eta min' : 'ASAP') : 'Not taking orders right now', size: 15, w: w6, c: open ? C.ink : C.red),
-              if (store != null) Padding(padding: const EdgeInsets.only(top: 2), child: Tx(store.address, size: 12, c: C.mute)),
-            ]),
-          ),
-        ]),
-      ),
+      _storePanel(store, open),
+      ..._orderAgain(l),
       if (offers.isNotEmpty && brandStore.config.feature('offers')) ...[
         const SizedBox(height: 12),
         SizedBox(
@@ -603,9 +1000,13 @@ class _OrderState extends ConsumerState<OrderScreen> {
                   onTap: o['code'] == null
                       ? null
                       : () {
-                          promo = '${o['code']}';
-                          promoIn.text = promo!;
-                          toast(context, '${o['code']} will be applied at checkout.');
+                          bagN.setPromo('${o['code']}');
+                          setState(() {
+                            promoIn.text = '${o['code']}'.toUpperCase();
+                            promoMsg = null;
+                            _quote = null;
+                          });
+                          toast(context, '${o['code']} will be checked at checkout.');
                         },
                   label: '${o['title']}',
                   child: Container(
@@ -650,7 +1051,7 @@ class _OrderState extends ConsumerState<OrderScreen> {
             const SizedBox(height: 10),
             Wrap(spacing: 6, runSpacing: 6, children: [
               for (final (k, label) in const [('usual', 'Chef\'s picks'), ('carb', 'Lighter picks'), ('four', 'Dinner for 4'), ('allergy', 'Note an allergy')])
-                Chip2(label, on: ai == k, h: 34, size: 12, pad: 12, w: w4, onTap: () => setState(() {
+                Chip2(label, on: ai == k, h: 44, size: 12, pad: 12, w: w4, onTap: () => setState(() {
                       ai = k;
                       aiQ = null;
                     })),
@@ -663,15 +1064,12 @@ class _OrderState extends ConsumerState<OrderScreen> {
             Align(alignment: Alignment.centerLeft, child: _bubble(reply)),
             if (pickItems.isNotEmpty) ...[
               const SizedBox(height: 10),
-              Pill('Add to Order & Review', h: 42, size: 12, w: w7, ls: 1, onTap: () async {
+              Pill('Add to Order & Review', h: 44, size: 12, w: w7, ls: 1, onTap: () async {
                 for (final it in pickItems) {
-                  if (it.mods.isEmpty) {
-                    _addLine(it, const [], '', it.price);
-                  } else {
-                    await _add(it, b);
-                  }
+                  if (!mounted) return;
+                  await _add(it, b);
                 }
-                if (lines.isNotEmpty) setState(() => screen = 'checkout');
+                if (mounted && lines.isNotEmpty) setState(() => screen = 'checkout');
               }),
             ],
             const SizedBox(height: 10),
@@ -688,65 +1086,92 @@ class _OrderState extends ConsumerState<OrderScreen> {
           const SizedBox(height: 14),
           Tx('${g['name']}', size: 17, w: w7),
         ],
-        for (final d in items.where((i) => i.groupId == g['id']))
-          Container(
-            padding: const EdgeInsets.symmetric(vertical: 11),
-            decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: C.line))),
-            child: Tap(
-              onTap: () => _add(d, b),
-              label: 'Add ${d.name}',
-              child: Row(children: [
-                if (d.img.isNotEmpty) Pic(d.img, w: 76, h: 76, r: 12) else const SizedBox(width: 0),
-                if (d.img.isNotEmpty) const SizedBox(width: 12),
-                Expanded(
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Row(children: [
-                      Expanded(child: Tx(d.name, size: 15, w: w6)),
-                      Tx(cents(d.price), size: 15, w: w6),
-                    ]),
-                    if (d.desc.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 3), child: Tx(d.desc, size: 12, c: C.dim, h: 1.4, max: 2)),
-                    if (d.soldOut || (nut != 'Hide' && d.cal != null))
-                      Padding(
-                        padding: const EdgeInsets.only(top: 5),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
-                          decoration: BoxDecoration(borderRadius: BorderRadius.circular(999), border: Border.all(color: d.soldOut ? C.red : C.border)),
-                          child: Tx(d.soldOut ? 'Sold out' : '${d.cal} cal', size: 11, c: d.soldOut ? C.red : C.mute),
-                        ),
-                      ),
-                  ]),
-                ),
-                const SizedBox(width: 12),
-                AnimatedContainer(
-                  duration: const Duration(milliseconds: 150),
-                  width: 44,
-                  height: 44,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(shape: BoxShape.circle, color: qtyOf(d.id) > 0 ? C.ink : Colors.transparent, border: Border.all(color: qtyOf(d.id) > 0 ? C.ink : C.border)),
-                  child: Tx(qtyOf(d.id) > 0 ? '${qtyOf(d.id)}' : '+', size: qtyOf(d.id) > 0 ? 15 : 20, w: w6, c: qtyOf(d.id) > 0 ? C.bg : C.ink),
-                ),
-              ]),
-            ),
-          ),
+        for (final d in items.where((i) => i.groupId == g['id'])) _menuRow(d, b, nut, avoid),
       ],
       const SizedBox(height: 16),
       Tap(
-        onTap: count == 0 ? null : () => setState(() => screen = 'checkout'),
-        label: 'View order',
+        onTap: count == 0
+            ? null
+            : canGo
+                ? () => setState(() => screen = 'checkout')
+                : () => _pickTime(store),
+        label: count == 0 ? 'Add items to start' : (canGo ? 'View order' : 'Pick a time to order ahead'),
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 180),
+          duration: _anim(180),
           height: 52,
           alignment: Alignment.center,
           decoration: BoxDecoration(color: count > 0 ? C.ink : C.raised, borderRadius: BorderRadius.circular(999)),
-          child: Tx(count > 0 ? 'View Order · $count ${count == 1 ? 'item' : 'items'} · ${cents(sub)}' : 'Add items to start', size: 13, w: w7, ls: 2, upper: true, c: count > 0 ? C.bg : C.faint),
+          child: Tx(
+            count == 0 ? 'Add items to start' : (canGo ? 'View Order · $count ${count == 1 ? 'item' : 'items'} · ${cents(sub)}' : 'Order ahead · pick a time'),
+            size: 13,
+            w: w7,
+            ls: 2,
+            upper: true,
+            c: count > 0 ? C.bg : C.faint,
+          ),
         ),
       ),
     ];
   }
 
+  Widget _menuRow(_Item d, BootData b, String nut, Set<String> avoid) {
+    final hits = [for (final a in d.allergens) if (avoid.contains(a.toLowerCase())) a.toLowerCase()];
+    Widget badge(String text, {bool alert = false}) => Container(
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
+          decoration: BoxDecoration(borderRadius: BorderRadius.circular(999), border: Border.all(color: alert ? C.red : C.border)),
+          child: Tx(text, size: 11, c: alert ? C.red : C.mute),
+        );
+    final q = qtyOf(d.id);
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 11),
+      decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: C.line))),
+      child: Tap(
+        onTap: () => _add(d, b),
+        label: '${d.soldOut ? '${d.name}, sold out' : (!d.availableNow ? '${d.servedLine} Add for a later time' : 'Add ${d.name}')}${q > 0 ? ', $q in your bag' : ''}',
+        child: Opacity(
+          opacity: d.availableNow || d.soldOut ? 1 : 0.45,
+          child: Row(children: [
+          if (d.img.isNotEmpty) ...[Pic(d.img, w: 76, h: 76, r: 12), const SizedBox(width: 12)],
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                Expanded(child: Tx(d.name, size: 15, w: w6)),
+                Tx(d.priceText(cents), size: 15, w: w6),
+              ]),
+              if (d.desc.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 3), child: Tx(d.desc, size: 12, c: C.dim, h: 1.4, max: 2)),
+              if (d.soldOut || d.availableLabel.isNotEmpty || (nut != 'Hide' && d.cal != null) || d.diet.isNotEmpty || hits.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 5),
+                  child: Wrap(spacing: 6, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                    for (final k in d.diet)
+                      if (DietMark.labels.containsKey(k)) DietMark(k, size: 16),
+                    if (d.soldOut) badge('Sold out', alert: true),
+                    if (!d.soldOut && d.availableLabel.isNotEmpty) badge(d.availableLabel),
+                    if (!d.soldOut && nut != 'Hide' && d.cal != null) badge('${d.cal} cal'),
+                    if (hits.isNotEmpty) badge('Contains ${hits.join(', ')}', alert: true),
+                  ]),
+                ),
+            ]),
+          ),
+          const SizedBox(width: 12),
+          AnimatedContainer(
+            duration: _anim(150),
+            width: 44,
+            height: 44,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(shape: BoxShape.circle, color: q > 0 ? C.ink : Colors.transparent, border: Border.all(color: q > 0 ? C.ink : C.border)),
+            child: Tx(q > 0 ? '$q' : '+', size: q > 0 ? 15 : 20, w: w6, c: q > 0 ? C.bg : C.ink),
+          ),
+        ]),
+        ),
+      ),
+    );
+  }
+
   static String _statusText(String s, bool del) => switch (s) {
         'PENDING_PAYMENT' => 'Waiting for payment',
-        'RECEIVED' || 'FAILED_POS_HANDOFF' => 'Order placed',
+        'RECEIVED' => 'Order placed',
+        'FAILED_POS_HANDOFF' => 'The restaurant is entering your order',
         'PREPARING' => 'Preparing',
         'READY' => del ? 'On the way' : 'Ready for pickup',
         'COMPLETED' => del ? 'Delivered' : 'Picked up',
@@ -765,8 +1190,8 @@ class _OrderState extends ConsumerState<OrderScreen> {
                 onTap: () => pick(it),
                 label: it,
                 child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 160),
-                  height: 40,
+                  duration: _anim(160),
+                  height: 44,
                   alignment: Alignment.center,
                   decoration: BoxDecoration(color: it == value ? C.ink : Colors.transparent, borderRadius: BorderRadius.circular(999)),
                   child: Tx(it, size: 13, w: w6, c: it == value ? C.bg : C.ink),
@@ -803,8 +1228,8 @@ class _OrderState extends ConsumerState<OrderScreen> {
     }
 
     return Container(
-      height: 42,
-      padding: const EdgeInsets.fromLTRB(14, 0, 5, 0),
+      height: 44,
+      padding: const EdgeInsets.fromLTRB(14, 0, 4, 0),
       decoration: BoxDecoration(color: C.bg, borderRadius: BorderRadius.circular(999), border: Border.all(color: C.border)),
       child: Row(children: [
         Expanded(
@@ -819,154 +1244,106 @@ class _OrderState extends ConsumerState<OrderScreen> {
         Tap(
           onTap: ask,
           label: 'Send',
-          child: Container(width: 32, height: 32, alignment: Alignment.center, decoration: const BoxDecoration(shape: BoxShape.circle, color: C.ink), child: const Ic(Ic.arrowUp, size: 15, color: C.bg, stroke: 2.2)),
+          child: Container(width: 36, height: 36, alignment: Alignment.center, decoration: const BoxDecoration(shape: BoxShape.circle, color: C.ink), child: const Ic(Ic.arrowUp, size: 15, color: C.bg, stroke: 2.2)),
         ),
       ]),
     );
   }
 
-  List<Widget> _gift(BuildContext context) {
-    final mine = gfor == 'For Me';
-    return [
-      Pic(A.giftCard, h: 190, w: double.infinity, r: 16),
-      const SizedBox(height: 12),
-      Tx('Good at every Prime Concepts Detroit restaurant. Keep it in your Wallet or send it as a gift.', size: 13, c: C.mute, h: 1.45),
-      const SizedBox(height: 12),
-      _seg(['For Me', 'Send as a Gift'], gfor, (g) => setState(() => gfor = g)),
-      const SizedBox(height: 12),
-      Row(children: [
-        for (final (i, a) in const ['\$50', '\$100', '\$150', '\$250'].indexed) ...[
-          if (i > 0) const SizedBox(width: 8),
-          Expanded(
-            child: Tap(
-              onTap: () => setState(() => amt = a),
-              label: a,
-              child: Container(
-                height: 44,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(color: a == amt ? C.ink : Colors.transparent, borderRadius: BorderRadius.circular(12), border: Border.all(color: a == amt ? C.ink : C.border)),
-                child: Tx(a, size: 14, w: w6, c: a == amt ? C.bg : C.ink),
-              ),
-            ),
-          ),
-        ],
-      ]),
-      if (!mine) ...[
+  /// Gift cards are bought on the restaurant's own gift card page (Toast's), which takes the
+  /// payment and sends the card. The app only links to it.
+  List<Widget> _gift(BuildContext context) => [
+        Pic(A.giftCard, h: 190, w: double.infinity, r: 16),
         const SizedBox(height: 12),
-        Tx('Recipient\'s name', size: 12, c: C.dim),
-        const SizedBox(height: 4),
-        Field(controller: giftName, hint: 'Full name', h: 44),
+        Tx('Good at every Prime Concepts Detroit restaurant. Buy one for yourself or send it as a gift.', size: 13, c: C.mute, h: 1.45),
         const SizedBox(height: 12),
-        Tx('Phone or email', size: 12, c: C.dim),
-        const SizedBox(height: 4),
-        const Field(hint: 'Where should we send it?', h: 44),
-      ],
-      const SizedBox(height: 12),
-      Panel(
-        r: 14,
-        pad: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-        child: Column(children: [
-          KV('Gift card value', '$amt.00', kColor: C.dim),
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 9),
-            child: Row(children: [Expanded(child: Tx('You pay', size: 15, w: w6)), Tx('$amt.00', size: 15, w: w7)]),
-          ),
-        ]),
-      ),
-      const SizedBox(height: 12),
-      Tx(mine ? 'Lands in your Wallet right away. Your receipt goes to your inbox.' : 'Your recipient gets the full $amt and redeems it in the PCD app. Your receipt goes to your inbox.', size: 12, c: C.dim, h: 1.5),
-      const SizedBox(height: 12),
-      Pill('${mine ? 'Buy ' : 'Send '}$amt Gift Card', h: 52, size: 13, w: w7, onTap: () {
-        final to = mine ? '' : (giftName.text.trim().isEmpty ? 'your recipient' : giftName.text.trim());
-        ref.read(pcdProvider.notifier).edit((d) {
-          d['giftCards'] = [
-            {'amt': amt, 'to': to, 'last4': '${1000 + math.Random().nextInt(9000)}', 'at': DateTime.now().millisecondsSinceEpoch},
-            ...((d['giftCards'] as List?) ?? []),
-          ];
-        });
-        setState(() {
-          screen = 'gift';
-          giftTo = to;
-        });
-      }),
-    ];
-  }
-
-  Widget _giftDone(BuildContext context, {Key? key}) {
-    final sent = giftTo?.isNotEmpty == true;
-    return ListView(key: key, padding: EdgeInsets.fromLTRB(20, topPad(context), 20, 24), children: [
-      const SizedBox(height: 24),
-      Center(child: Container(width: 64, height: 64, alignment: Alignment.center, decoration: const BoxDecoration(shape: BoxShape.circle, color: C.ink), child: const Ic(Ic.check, size: 28, color: C.bg, stroke: 2.4))),
-      const SizedBox(height: 10),
-      DotTitle(sent ? 'Gift card sent' : 'Added to your Wallet', size: 26, align: TextAlign.center),
-      const SizedBox(height: 10),
-      Tx(
-          sent
-              ? '$amt PCD gift card sent to $giftTo. They\'ll get a link to download the PCD app and redeem the full amount. Your receipt is in your inbox.'
-              : 'Your $amt PCD gift card is ready to use at every Prime Concepts Detroit restaurant.',
-          size: 14,
-          c: C.mute,
-          h: 1.5,
-          align: TextAlign.center),
-      const SizedBox(height: 24),
-      Pic(A.giftCard, h: 190, w: double.infinity, r: 16),
-      const SizedBox(height: 18),
-      if (!sent) ...[Pill('View in Wallet', onTap: () => context.push('/wallet')), const SizedBox(height: 18)],
-      Pill('Done', outline: true, onTap: () => setState(() {
-            screen = 'menu';
-            giftTo = null;
-          })),
-    ]);
-  }
-
+        Tx('You\'ll choose the amount and pay on our secure gift card page. Your receipt and the card come by email.', size: 12, c: C.dim, h: 1.5),
+        const SizedBox(height: 12),
+        Pill('Buy a Gift Card', h: 52, size: 13, w: w7, onTap: () => launchUrl(Uri.parse(giftUrl), mode: LaunchMode.externalApplication)),
+      ];
 
   Widget _orderLines() => Column(children: [
         for (final x in lines)
           Container(
-            padding: const EdgeInsets.symmetric(vertical: 10),
+            padding: const EdgeInsets.symmetric(vertical: 8),
             decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: C.line))),
             child: Row(children: [
-              if (x.item.img.isNotEmpty) ...[Pic(x.item.img, w: 52, h: 52, r: 10), const SizedBox(width: 12)],
+              if (x.img.isNotEmpty) ...[Pic(x.img, w: 52, h: 52, r: 10), const SizedBox(width: 12)],
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Tx(x.item.name, size: 15, w: w6),
+                  Tx(x.name, size: 15, w: w6),
                   if (x.summary.isNotEmpty) Tx(x.summary, size: 12, c: C.dim, max: 2),
-                  const SizedBox(height: 4),
                   Row(children: [
-                    Tap(onTap: () => _setQty(x, x.qty - 1), label: 'One less', child: Container(width: 28, height: 28, alignment: Alignment.center, decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: C.border)), child: Tx('−', size: 15))),
-                    Padding(padding: const EdgeInsets.symmetric(horizontal: 10), child: Tx('${x.qty}', size: 14, w: w6)),
-                    Tap(onTap: () => _setQty(x, x.qty + 1), label: 'One more', child: Container(width: 28, height: 28, alignment: Alignment.center, decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: C.border)), child: Tx('+', size: 15))),
+                    _step('−', 'One less ${x.name}', () => _setQty(x, x.qty - 1)),
+                    Semantics(label: '${x.qty} ${x.name}', child: ExcludeSemantics(child: Tx('${x.qty}', size: 14, w: w6))),
+                    _step('+', 'One more ${x.name}', () => _setQty(x, x.qty + 1)),
                   ]),
                 ]),
               ),
-              Tx(cents(x.unit * x.qty), size: 15, w: w6),
+              Tx(cents(x.total), size: 15, w: w6),
             ]),
           ),
       ]);
 
+  /// A small round − / + with a full 44 × 44 touch area.
+  Widget _step(String sign, String label, VoidCallback onTap) => Tap(
+        onTap: onTap,
+        label: label,
+        child: SizedBox(
+          width: 44,
+          height: 44,
+          child: Center(
+            child: Container(width: 28, height: 28, alignment: Alignment.center, decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: C.border)), child: Tx(sign, size: 15)),
+          ),
+        ),
+      );
+
   List<Widget> _totals(Json q) {
     final dc = (q['discount_cents'] as num?) ?? 0;
     final pc = (q['points_discount_cents'] as num?) ?? 0;
+    final tip = (q['tip_cents'] as num?) ?? 0;
     return [
       KV('Subtotal', cents((q['subtotal_cents'] as num?) ?? sub), kColor: C.dim),
-      if (dc > 0) KV('${q['discount_label'] ?? 'Discount'}', '−${cents(dc - pc)}', kColor: C.dim),
+      if (dc - pc > 0) KV('${q['discount_label'] ?? 'Discount'}', '−${cents(dc - pc)}', kColor: C.dim),
       if (pc > 0) KV('${pts((q['points_redeemed'] as num?) ?? 0)} points', '−${cents(pc)}', kColor: C.dim),
       if (isDel) KV('Delivery', ((q['delivery_fee_cents'] as num?) ?? 0) == 0 ? 'Free' : cents((q['delivery_fee_cents'] as num?) ?? 0), kColor: C.dim),
       KV('Tax', cents((q['tax_cents'] as num?) ?? 0), kColor: C.dim),
-      KV('Tip', cents((q['tip_cents'] as num?) ?? 0), kColor: C.dim),
+      if (tip > 0 || brandStore.config.feature('tips')) KV('Tip', cents(tip), kColor: C.dim),
       Padding(padding: const EdgeInsets.only(top: 12), child: Row(children: [Expanded(child: Tx('Total', size: 17, w: w7)), Tx(cents((q['total_cents'] as num?) ?? 0), size: 17, w: w7)])),
     ];
   }
 
+  void _applyPromo() {
+    if (bag.promo == null) {
+      final code = promoIn.text.trim();
+      if (code.isEmpty) {
+        setState(() => promoMsg = 'Enter a code first.');
+        return;
+      }
+      bagN.setPromo(code);
+    } else {
+      bagN.setPromo(null);
+      promoIn.clear();
+    }
+    setState(() {
+      promoMsg = null;
+      _quote = null;
+    });
+  }
+
   Widget _checkout(BuildContext context, Live l, {Key? key}) {
     final cfg = brandStore.config;
+    final b = bag;
     final tips = [for (final t in cfg.featureValue<List>('tip_presets', const [15, 18, 20, 25])) (t as num).toInt()];
-    final tipNow = tipPct ?? cfg.featureValue<num>('default_tip', 18).toInt();
+    final tipNow = b.tipPct ?? cfg.featureValue<num>('default_tip', 18).toInt();
+    final boot = ref.watch(bootProvider(sid)).value;
+    final store = boot?.stores.where((x) => x.id == sid).firstOrNull;
+    final pending = b.pending != null && b.pending!['store_id'] == sid;
     final freeItems = [
       for (final r in l.rewards)
         if (r['reward_type'] == 'FREE_ITEM' && ((r['points_cost'] as num?) ?? 0) <= l.points) r,
     ];
-    if (lines.isEmpty) {
+    if (lines.isEmpty && !pending) {
       return ListView(key: key, padding: EdgeInsets.fromLTRB(20, topPad(context), 20, 24), children: [
         Header('Checkout', back: true, onBack: () => setState(() => screen = 'menu')),
         const SizedBox(height: 40),
@@ -978,6 +1355,22 @@ class _OrderState extends ConsumerState<OrderScreen> {
     return ListView(key: key, padding: EdgeInsets.fromLTRB(20, topPad(context), 20, 24), children: [
       Header('Checkout', back: true, onBack: () => setState(() => screen = 'menu'), sub: '${isDel ? 'Delivery from ' : 'Carry out from '}${venue.name}'),
       const SizedBox(height: 18),
+      if (pending) ...[
+        Panel(
+          pad: const EdgeInsets.all(14),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Tx('Checking your payment', size: 11, w: w7, ls: 2, c: C.red, upper: true),
+            const SizedBox(height: 4),
+            Semantics(
+              liveRegion: true,
+              child: Tx(pendingNote ?? 'You started paying for this order on Toast. We\'re waiting for Toast to confirm it, so you won\'t be charged twice.', size: 13, c: C.mute, h: 1.45),
+            ),
+            const SizedBox(height: 10),
+            Pill(busy ? 'Checking…' : 'Check payment', h: 44, size: 12, w: w7, ls: 1, onTap: busy ? null : () => _checkPending()),
+          ]),
+        ),
+        const SizedBox(height: 18),
+      ],
       if (isDel) ...[
         const Kicker('Deliver To'),
         const SizedBox(height: 8),
@@ -987,7 +1380,14 @@ class _OrderState extends ConsumerState<OrderScreen> {
             pad: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
             child: Row(children: [
               Expanded(child: Tx('${delivery!['line1']}, ${delivery!['city']} ${delivery!['zip']}', size: 14, w: w6)),
-              Tap(onTap: () => setState(() => delivery = null), child: Tx('Change', size: 13, w: w6, deco: TextDecoration.underline)),
+              Tap(
+                onTap: () => setState(() {
+                  delivery = null;
+                  _quote = null;
+                }),
+                label: 'Change address',
+                child: ConstrainedBox(constraints: const BoxConstraints(minHeight: 44, minWidth: 44), child: Center(widthFactor: 1, heightFactor: 1, child: Tx('Change', size: 13, w: w6, deco: TextDecoration.underline))),
+              ),
             ]),
           )
         else ...[
@@ -999,7 +1399,7 @@ class _OrderState extends ConsumerState<OrderScreen> {
             Expanded(flex: 2, child: Field(controller: zip, hint: 'ZIP', h: 46, keyboard: TextInputType.number, autofill: const [AutofillHints.postalCode])),
           ]),
           const SizedBox(height: 8),
-          Pill(busy ? 'Checking…' : 'Use this address', h: 42, size: 12, outline: true, onTap: busy ? null : _locate),
+          Pill(busy ? 'Checking…' : 'Use this address', h: 44, size: 12, outline: true, onTap: busy ? null : _locate),
         ],
       ] else
         Panel(
@@ -1012,6 +1412,21 @@ class _OrderState extends ConsumerState<OrderScreen> {
           ]),
         ),
       const SizedBox(height: 18),
+      Kicker(isDel ? 'Delivery Time' : 'Pickup Time'),
+      const SizedBox(height: 8),
+      Panel(
+        r: 14,
+        pad: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+        child: Row(children: [
+          Expanded(child: Tx(b.scheduledLabel ?? (store?.state.accepting == false ? 'Pick a time' : 'As soon as possible${store != null ? ' · about ${store.state.etaMinutes} min' : ''}'), size: 14, w: w6)),
+          Tap(
+            onTap: () => _pickTime(store),
+            label: 'Change the time',
+            child: ConstrainedBox(constraints: const BoxConstraints(minHeight: 44, minWidth: 44), child: Center(widthFactor: 1, heightFactor: 1, child: Tx('Change', size: 13, w: w6, deco: TextDecoration.underline))),
+          ),
+        ]),
+      ),
+      const SizedBox(height: 18),
       const Kicker('Your Order'),
       _orderLines(),
       if (cfg.feature('tips')) ...[
@@ -1021,31 +1436,25 @@ class _OrderState extends ConsumerState<OrderScreen> {
         Row(children: [
           for (final (i, t) in [0, ...tips].indexed) ...[
             if (i > 0) const SizedBox(width: 8),
-            Expanded(child: Chip2(t == 0 ? 'None' : '$t%', on: t == tipNow, h: 42, size: 13, pad: 4, w: w6, onTap: () => setState(() => tipPct = t))),
+            Expanded(child: Chip2(t == 0 ? 'None' : '$t%', on: t == tipNow, h: 44, size: 13, pad: 4, w: w6, onTap: () => bagN.setTip(t))),
           ],
         ]),
       ],
-      if (l.signedIn && cfg.feature('rewards')) ...[
+      if (l.isMember && cfg.feature('rewards')) ...[
         const SizedBox(height: 18),
         const Kicker('The Cut'),
         const SizedBox(height: 4),
         if (cfg.feature('pay_with_points') && l.points >= l.minRedeem && l.points > 0)
           SwitchRow(
             label: 'Pay with points (${pts(l.points)} = ${cents(l.points * 100 ~/ math.max(1, l.redeemPerDollar))})',
-            on: usePoints,
-            onTap: () => setState(() {
-              usePoints = !usePoints;
-              _quote = null;
-            }),
+            on: b.usePoints,
+            onTap: () => bagN.setUsePoints(!b.usePoints),
           ),
         for (final r in freeItems)
           SwitchRow(
             label: '${r['name']} · ${pts((r['points_cost'] as num?) ?? 0)} pts',
-            on: rewardId == r['id'],
-            onTap: () => setState(() {
-              rewardId = rewardId == r['id'] ? null : r['id'] as String;
-              _quote = null;
-            }),
+            on: b.rewardId == r['id'],
+            onTap: () => bagN.setReward(b.rewardId == r['id'] ? null : r['id'] as String),
           ),
       ],
       const SizedBox(height: 18),
@@ -1054,48 +1463,97 @@ class _OrderState extends ConsumerState<OrderScreen> {
       Row(children: [
         Expanded(child: Field(controller: promoIn, hint: 'Code', h: 44, ls: 1)),
         const SizedBox(width: 8),
-        Pill(promo == null ? 'Apply' : 'Remove', h: 44, size: 12, expand: false, pad: 16, outline: true, onTap: () => setState(() {
-              promo = promo == null ? promoIn.text.trim().toUpperCase() : null;
-              if (promo == null) promoIn.clear();
-              _quote = null;
-            })),
+        Pill(b.promo == null ? 'Apply' : 'Remove', h: 44, size: 12, expand: false, pad: 16, outline: true, onTap: _applyPromo),
       ]),
+      if (promoMsg != null) Padding(padding: const EdgeInsets.only(top: 6), child: Semantics(liveRegion: true, child: Tx(promoMsg!, size: 12, c: C.gold))),
       const SizedBox(height: 18),
       const Kicker('Notes'),
       const SizedBox(height: 8),
       Field(controller: notes, hint: isDel ? 'Gate code, leave at door…' : 'Anything the kitchen should know?', h: 46),
       const SizedBox(height: 18),
-      FutureBuilder<Json>(
-        future: _quoteNow(),
-        builder: (context, snap) {
-          if (snap.connectionState != ConnectionState.done) {
-            return const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator(strokeWidth: 2, color: C.ink)));
-          }
-          if (snap.hasError) {
-            return Column(children: [
-              Tx(QsrApiException.from(snap.error!).friendly, size: 13, c: C.red, align: TextAlign.center),
-              const SizedBox(height: 10),
-              Pill('Try again', h: 42, size: 12, outline: true, onTap: () => setState(() => _quote = null)),
-            ]);
-          }
-          final q = snap.data!;
-          final errors = [for (final e in (q['errors'] as List? ?? const [])) '$e'];
-          final warnings = [for (final e in (q['warnings'] as List? ?? const [])) '$e'];
-          final earn = (q['earn_points_estimate'] as num?) ?? 0;
-          final blocked = errors.isNotEmpty || (isDel && delivery == null);
-          return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            for (final w in warnings) Padding(padding: const EdgeInsets.only(bottom: 6), child: Tx(w, size: 12, c: C.gold)),
-            for (final e in errors) Padding(padding: const EdgeInsets.only(bottom: 6), child: Tx(e, size: 13, c: C.red)),
-            ..._totals(q),
-            if (earn > 0) Padding(padding: const EdgeInsets.only(top: 8), child: Tx(l.signedIn ? 'You\'ll earn ${pts(earn)} ${l.pointsLabel} on this order.' : 'Members earn ${pts(earn)} ${l.pointsLabel} on this order.', size: 12, c: C.mute)),
-            const SizedBox(height: 14),
-            Tx(cfg.text('checkout_note', 'Payment is handled by Toast. Your order goes to the kitchen once Toast confirms it.'), size: 12, c: C.dim, h: 1.45),
-            if (err != null) Padding(padding: const EdgeInsets.only(top: 12), child: Semantics(liveRegion: true, child: Tx(err!, size: 13, c: C.red, align: TextAlign.center))),
-            const SizedBox(height: 14),
-            Pill(busy ? 'Working…' : 'Pay ${cents((q['total_cents'] as num?) ?? 0)} with Toast', onTap: busy || blocked ? null : () => _place(q)),
-          ]);
-        },
+      if (lines.isNotEmpty)
+        FutureBuilder<Json>(
+          future: _quoteNow(),
+          builder: (context, snap) {
+            if (snap.connectionState != ConnectionState.done) {
+              return const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator(strokeWidth: 2, color: C.ink)));
+            }
+            if (snap.hasError) {
+              return Column(children: [
+                Tx(QsrApiException.from(snap.error!).friendly, size: 13, c: C.red, align: TextAlign.center),
+                const SizedBox(height: 10),
+                Pill('Try again', h: 44, size: 12, outline: true, onTap: () => setState(() => _quote = null)),
+              ]);
+            }
+            return _quoteView(snap.data!, l, boot);
+          },
+        ),
+    ]);
+  }
+
+  Widget _quoteView(Json q, Live l, BootData? boot) {
+    final cfg = brandStore.config;
+    final code = bag.promo;
+    final applied = code != null && asJsonList(q['applied_offers']).any((a) => '${a['code'] ?? ''}'.toUpperCase() == code);
+    var warnings = [for (final e in (q['warnings'] as List? ?? const [])) '$e'];
+    if (code != null && !applied) {
+      // The code didn't apply: say why next to the field and take it off (so the button says Apply).
+      final why = warnings.where((w) => w.toUpperCase().contains(code) || w.contains('code')).firstOrNull ?? 'That code didn\'t work on this order.';
+      warnings = warnings.where((w) => w != why).toList();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || bag.promo != code) return;
+        bagN.setPromo(null);
+        setState(() {
+          promoMsg = why;
+          _quote = null;
+        });
+      });
+    }
+    final errors = [for (final e in (q['errors'] as List? ?? const [])) '$e'];
+    final earn = (q['earn_points_estimate'] as num?) ?? 0;
+    final pending = bag.pending != null && bag.pending!['store_id'] == sid;
+    final blocked = errors.isNotEmpty || (isDel && delivery == null) || pending;
+    final th = q['threshold'] is Map ? asJson(q['threshold']) : null;
+    final up = q['upsell'] is Map ? asJson(q['upsell']) : null;
+    final upItem = up == null || boot == null ? null : [for (final i in asJsonList(boot.raw['items'])) if (i['id'] == up['item_id']) _Item(i)].firstOrNull;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (applied) Padding(padding: const EdgeInsets.only(bottom: 6), child: Tx('$code applied.', size: 12, c: C.soft)),
+      if (th != null && (th['remaining_cents'] as num? ?? 0) > 0 && th['reward_name'] != null)
+        Padding(padding: const EdgeInsets.only(bottom: 6), child: Tx('Add ${cents(th['remaining_cents'] as num)} more for a free ${th['reward_name']}.', size: 12, c: C.mute)),
+      if (th != null && th['unlocked'] == true && th['reward_name'] != null)
+        Padding(padding: const EdgeInsets.only(bottom: 6), child: Tx('Free ${th['reward_name']} added.', size: 12, c: C.soft)),
+      if (upItem != null && !upItem.soldOut)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Panel(
+            r: 14,
+            pad: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            child: Row(children: [
+              Expanded(child: Tx('${up!['message'] ?? 'Add ${upItem.name}?'}', size: 13, c: C.soft, h: 1.4)),
+              const SizedBox(width: 10),
+              Pill('Add · ${cents(upItem.price)}', h: 44, size: 11, w: w7, ls: 1, expand: false, pad: 14, outline: true, onTap: () => _add(upItem, boot!)),
+            ]),
+          ),
+        ),
+      for (final w in warnings) Padding(padding: const EdgeInsets.only(bottom: 6), child: Tx(w, size: 12, c: C.gold)),
+      for (final e in errors) Padding(padding: const EdgeInsets.only(bottom: 6), child: Semantics(liveRegion: true, child: Tx(e, size: 13, c: C.red))),
+      ..._totals(q),
+      if (earn > 0) Padding(padding: const EdgeInsets.only(top: 8), child: Tx(l.isMember ? 'You\'ll earn ${pts(earn)} ${l.pointsLabel} on this order.' : 'Members earn ${pts(earn)} ${l.pointsLabel} on this order.', size: 12, c: C.mute)),
+      const SizedBox(height: 14),
+      Tx(
+        counterOk
+            ? 'Online payment isn\'t on at ${venue.name} right now. Your order goes to the kitchen now and you pay at the counter when you pick it up.'
+            : cfg.text('checkout_note', 'Payment is handled by Toast. Your order goes to the kitchen once Toast confirms it.'),
+        size: 12,
+        c: C.dim,
+        h: 1.45,
       ),
+      if (err != null) Padding(padding: const EdgeInsets.only(top: 12), child: Semantics(liveRegion: true, child: Tx(err!, size: 13, c: C.red, align: TextAlign.center))),
+      const SizedBox(height: 14),
+      if (counterOk)
+        Pill(busy ? 'Working…' : 'Place Order · Pay ${cents((q['total_cents'] as num?) ?? 0)} at the Counter', onTap: busy || blocked ? null : () => _place(q, counter: true))
+      else
+        Pill(busy ? 'Working…' : 'Pay ${cents((q['total_cents'] as num?) ?? 0)} with Toast', onTap: busy || blocked ? null : () => _place(q)),
     ]);
   }
 
@@ -1116,10 +1574,15 @@ class _OrderState extends ConsumerState<OrderScreen> {
       (del ? 'On the way' : 'Ready for pickup', at('READY') != null ? hm(at('READY')) : 'Estimated ${hm(promised)}'),
       (del ? 'Delivered' : 'Picked up', hm(at('COMPLETED'))),
     ];
+    final mins = promised == null ? null : (promised.difference(DateTime.now()).inSeconds / 60).ceil();
+    final scheduled = o['is_scheduled'] == true;
+    final etaLine = cancelled || lvl >= 2 || mins == null || mins <= 0
+        ? null
+        : (scheduled && mins > 60 ? 'Scheduled for ${hm(promised)}' : '${del ? 'Arriving' : 'Ready'} in about $mins min');
     final items = asJsonList(o['items']);
     final pos = '${o['pos_status']}';
     return ListView(key: key, padding: EdgeInsets.fromLTRB(20, topPad(context), 20, 24), children: [
-      Header(cancelled ? 'Cancelled' : titles[lvl], back: true, onBack: () => setState(() => screen = 'menu'), sub: '$where · Order #${o['order_number'] ?? ''}'),
+      Header(cancelled ? 'Cancelled' : titles[lvl], back: true, onBack: _stopTracking, sub: '$where · Order #${o['order_number'] ?? ''}'),
       const SizedBox(height: 18),
       Stack(children: [
         Positioned.fill(child: ClipRRect(borderRadius: BorderRadius.circular(18), child: const ColoredBox(color: C.black, child: Stripes(alpha: 0.04)))),
@@ -1130,14 +1593,15 @@ class _OrderState extends ConsumerState<OrderScreen> {
             Tx(lvl == 3 ? 'Completed' : (del ? 'Arriving' : 'Ready'), size: 11, w: w7, ls: 2, c: C.dim, upper: true),
             const SizedBox(height: 6),
             Tx(lvl == 3 ? 'Enjoy' : (promised == null ? 'Soon' : hm(promised)), size: 34, w: w7, h: 1.1),
+            if (etaLine != null) Padding(padding: const EdgeInsets.only(top: 2), child: Semantics(liveRegion: true, child: Tx(etaLine, size: 13, c: C.soft))),
             const SizedBox(height: 12),
             Bar(const [0.15, 0.40, 0.72, 1.0][lvl]),
             const SizedBox(height: 10),
             Tx(
               switch (pos) {
-                'ACCEPTED' || 'SENT' => 'Sent to the kitchen through Toast.',
+                'ACCEPTED' || 'SENT' => 'Sent to the kitchen through Toast.${o['payment_state'] == 'PAY_AT_COUNTER' ? ' You pay at the counter.' : ''}',
                 'QUEUED_OFFLINE' || 'FAILED' => 'The restaurant has your order and is entering it now.',
-                _ => 'Paid through Toast.',
+                _ => o['status'] == 'FAILED_POS_HANDOFF' ? 'The restaurant has your order and is entering it now.' : paymentStateLine(o),
               },
               size: 12,
               c: C.dim,
@@ -1162,13 +1626,18 @@ class _OrderState extends ConsumerState<OrderScreen> {
         ),
       Row(children: [
         Expanded(
-          child: Pill('Call ${where.split(' ').first}', h: 46, size: 13, ls: 0, outline: true, onTap: () {
-            final p = store['phone'] as String?;
-            if (p != null) {
-              launchTel(p);
-            } else {
-              toast(context, 'Calling $where…');
-            }
+          // the order's store phone, else the restaurant directory's; no number, no call button
+          child: Builder(builder: (_) {
+            final dir = ref.watch(storeDirectoryProvider).value ?? const {};
+            final p = '${store['phone'] ?? dir['${store['id'] ?? sid}']?['phone'] ?? ''}'.trim();
+            return Pill(
+              p.isEmpty ? 'No phone on file' : 'Call ${where.split(' ').first}',
+              h: 46,
+              size: 13,
+              ls: 0,
+              outline: true,
+              onTap: p.isEmpty ? null : () => launchTel(p),
+            );
           }),
         ),
         const SizedBox(width: 8),
@@ -1190,6 +1659,166 @@ class _OrderState extends ConsumerState<OrderScreen> {
       if (((o['loyalty_points_earned'] as num?) ?? 0) > 0) KV('Points earned', '+${pts((o['loyalty_points_earned'] as num?) ?? 0)}', kColor: C.dim, last: true),
     ]);
   }
-
 }
 
+/// Choosing an item's options. Prices and rules come from the Toast modifier engine (the same rules
+/// the server prices with), so the "Add" price matches the total at checkout.
+class _ItemSheet extends StatefulWidget {
+  const _ItemSheet({required this.item, required this.engine, required this.onAdd});
+  final _Item item;
+  final ModifierEngine engine;
+  final void Function(List<Selection> sel, String summary, int unit) onAdd;
+  @override
+  State<_ItemSheet> createState() => _ItemSheetState();
+}
+
+class _ItemSheetState extends State<_ItemSheet> {
+  // only the restaurant's own defaults are pre-picked; a required choice (how the steak is
+  // cooked) is left for the guest to make
+  late List<Selection> sel = _defaults(widget.item.mods, 1);
+  String? limit; // "Choose up to 2 sauces."
+
+  ModifierEngine get engine => widget.engine;
+
+  List<Selection> _defaults(List<String> groupIds, int depth) => [
+        if (depth <= ModifierEngine.maxDepth)
+          for (final gid in groupIds)
+            for (final o in (engine.group(gid)?.options ?? const []).where((o) => o.isDefault).take(engine.group(gid)!.max))
+              Selection(
+                groupId: gid,
+                optionId: o.id,
+                size: engine.group(gid)!.strategy.usesSize ? o.name : null,
+                nested: o.nestedGroupId == null ? const [] : _defaults([o.nestedGroupId!], depth + 1),
+              ),
+      ];
+
+  /// The first required choice still missing, in plain words.
+  String? _missing(List<String> groupIds, List<Selection> cur) {
+    for (final gid in groupIds) {
+      final g = engine.group(gid);
+      if (g == null) continue;
+      final mine = cur.where((s) => s.groupId == gid).toList();
+      if (mine.length < g.min) {
+        return RegExp(r'^(choose|pick|select)', caseSensitive: false).hasMatch(g.name) ? g.name : 'Choose ${g.min == 1 ? 'a' : '${g.min}'} ${g.name.toLowerCase()}';
+      }
+      for (final s in mine) {
+        final o = g.options.where((o) => o.id == s.optionId).firstOrNull;
+        if (o?.nestedGroupId != null) {
+          final m = _missing([o!.nestedGroupId!], s.nested);
+          if (m != null) return m;
+        }
+      }
+    }
+    return null;
+  }
+
+  int _naive(List<Selection> cur) {
+    var t = 0;
+    for (final s in cur) {
+      final o = engine.group(s.groupId)?.options.where((o) => o.id == s.optionId).firstOrNull;
+      t += (o?.priceCents ?? 0) + _naive(s.nested);
+    }
+    return t;
+  }
+
+  List<Selection> _toggle(ModifierGroup g, String optionId, List<Selection> cur) {
+    final o = g.options.firstWhere((o) => o.id == optionId);
+    final mine = cur.where((s) => s.groupId == g.id).toList();
+    if (mine.any((s) => s.optionId == optionId)) return [for (final s in cur) if (!(s.groupId == g.id && s.optionId == optionId)) s];
+    final fresh = Selection(
+      groupId: g.id,
+      optionId: o.id,
+      size: g.strategy.usesSize ? o.name : null,
+      nested: o.nestedGroupId == null ? const [] : _defaults([o.nestedGroupId!], 2),
+    );
+    if (g.max == 1) return [for (final s in cur) if (s.groupId != g.id) s, fresh];
+    if (mine.length >= g.max) {
+      limit = 'Choose up to ${g.max} ${g.name.toLowerCase()}.';
+      return cur;
+    }
+    return [...cur, fresh];
+  }
+
+  List<Widget> _group(String gid, List<Selection> cur, void Function(List<Selection>) put, int depth) {
+    final g = engine.group(gid);
+    if (g == null || depth > ModifierEngine.maxDepth) return const [];
+    final perOption = !g.strategy.usesSequence;
+    return [
+      SizedBox(height: depth == 1 ? 16 : 8),
+      Row(children: [
+        Expanded(child: Kicker(g.name)),
+        Tx('${g.min > 0 ? 'Required' : 'Optional'}${g.max > 1 ? ' · up to ${g.max}' : ''}', size: 11, c: g.min > 0 ? C.red : C.dim),
+      ]),
+      const SizedBox(height: 6),
+      for (final o in g.options) ...[
+        Builder(builder: (_) {
+          final s = cur.where((s) => s.groupId == g.id && s.optionId == o.id).firstOrNull;
+          final on = s != null;
+          return Tap(
+            onTap: () => setState(() {
+              limit = null;
+              put(_toggle(g, o.id, cur));
+            }),
+            label: '${o.name}${on ? ', selected' : ''}',
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 48),
+              decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: C.line))),
+              child: Row(children: [
+                Container(
+                  width: 20,
+                  height: 20,
+                  decoration: BoxDecoration(
+                    shape: g.max == 1 ? BoxShape.circle : BoxShape.rectangle,
+                    borderRadius: g.max == 1 ? null : BorderRadius.circular(5),
+                    color: on ? C.ink : Colors.transparent,
+                    border: Border.all(color: on ? C.ink : C.border, width: 2),
+                  ),
+                  child: on && g.max != 1 ? Center(child: Tx('✓', size: 12, w: w7, c: C.bg, h: 1)) : null,
+                ),
+                const SizedBox(width: 12),
+                Expanded(child: Tx(o.name, size: 14)),
+                if (perOption && o.priceCents != 0) Tx('+${cents(o.priceCents)}', size: 13, c: C.dim),
+              ]),
+            ),
+          );
+        }),
+        // a chosen option can open its own choices ("Add a side" → "Which side?")
+        if (o.nestedGroupId != null)
+          for (final s in cur.where((s) => s.groupId == g.id && s.optionId == o.id))
+            Padding(
+              padding: const EdgeInsets.only(left: 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: _group(o.nestedGroupId!, s.nested, (n) => put([for (final x in cur) identical(x, s) ? x.copyWith(nested: n) : x]), depth + 1),
+              ),
+            ),
+      ],
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final it = widget.item;
+    final r = engine.evaluate(it.mods, sel);
+    final missing = _missing(it.mods, sel) ?? (r.isValid ? null : r.error);
+    final unit = it.price + (r.isValid ? r.totalCents : _naive(sel));
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (it.img.isNotEmpty) ...[Pic(it.img, h: 150, w: double.infinity, r: 16), const SizedBox(height: 14)],
+      DotTitle(it.name, size: 22, h: 1.25),
+      if (it.desc.isNotEmpty) ...[const SizedBox(height: 6), Tx(it.desc, size: 13, c: C.mute, h: 1.45)],
+      if (it.diet.isNotEmpty || it.allergens.isNotEmpty) ...[
+        const SizedBox(height: 8),
+        Wrap(spacing: 6, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          for (final k in it.diet)
+            if (DietMark.labels.containsKey(k)) ...[DietMark(k, size: 16), Tx(DietMark.labels[k]!, size: 12, c: C.dim)],
+          if (it.allergens.isNotEmpty) Tx('Contains: ${it.allergens.join(', ')}', size: 12, c: C.dim),
+        ]),
+      ],
+      for (final gid in it.mods) ..._group(gid, sel, (n) => sel = n, 1),
+      const SizedBox(height: 18),
+      if (limit != null) Padding(padding: const EdgeInsets.only(bottom: 10), child: Semantics(liveRegion: true, child: Tx(limit!, size: 12, c: C.gold, align: TextAlign.center))),
+      if (missing != null) Padding(padding: const EdgeInsets.only(bottom: 10), child: Tx(missing, size: 12, c: C.dim, align: TextAlign.center)),
+      Pill('Add · ${cents(unit)}', onTap: missing != null ? null : () => widget.onAdd(sel, r.summary, unit)),
+    ]);
+  }
+}

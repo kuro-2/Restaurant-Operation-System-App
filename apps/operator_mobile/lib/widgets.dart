@@ -7,6 +7,7 @@ import 'pcd.dart';
 
 String roleLabel(String role) => switch (role) {
       'BRAND_HQ_ADMIN' => 'Brand HQ',
+      'FRANCHISE_OWNER' => 'Franchise owner',
       'STORE_MANAGER' => 'Store manager',
       'SHIFT_LEAD' => 'Shift lead',
       'KITCHEN_STAFF' => 'Kitchen',
@@ -62,7 +63,11 @@ class StatTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = context.qsr;
-    return Semantics(
+    return LayoutBuilder(builder: (context, c) {
+      // In a grid the value sits at the bottom of the tile; in a list row (unbounded height) a
+      // Spacer would throw, so the value follows the label with a fixed gap instead.
+      final bounded = c.hasBoundedHeight;
+      return Semantics(
       label: '$label: $value',
       excludeSemantics: true,
       child: QsrCard(
@@ -72,11 +77,12 @@ class StatTile extends StatelessWidget {
             Expanded(child: Text(label.toUpperCase(), maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(10, w: w6, ls: 1.8, c: t.muted))),
             if (icon != null) Icon(icon, size: 16, color: tone ?? t.muted),
           ]),
-          const Spacer(),
+          if (bounded) const Spacer() else const SizedBox(height: 10),
           FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text(value, style: ts(24, w: w7, c: tone ?? t.ink))),
         ]),
       ),
     );
+    });
   }
 }
 

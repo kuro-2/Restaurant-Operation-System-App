@@ -4,26 +4,73 @@
 import 'dart:async';
 
 import 'package:api_contracts/api_contracts.dart' show Json, QsrApiException, asJson;
+import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'live.dart';
 import 'ui.dart';
 
-/// Runs the checkout for [checkout] (from place_order / book_reservation). Returns the final
-/// checkout_status, or null if the guest closed it before paying.
-/// Whatever happens to the sheet (paid, declined, swiped away), the answer comes from the server:
-/// Toast's word is the only thing that counts as paid.
+/// What a checkout ended with, from the guest's point of view.
+enum PayOutcome {
+  /// Toast confirmed the payment.
+  paid,
+
+  /// Toast said no (declined, cancelled, timed out). Nothing was charged.
+  notPaid,
+
+  /// Toast has not answered yet. The guest may have paid on Toast's page, so they must not be
+  /// asked to pay again until it does.
+  unsure,
+}
+
+/// Reads a checkout_status answer.
+PayOutcome payOutcome(Json? cs) => switch (cs?['status']) {
+      'PAID' => PayOutcome.paid,
+      'FAILED' || 'CANCELLED' || 'EXPIRED' => PayOutcome.notPaid,
+      _ => PayOutcome.unsure,
+    };
+
+/// What to tell the guest about a checkout that ended without the order or table going ahead.
+/// The server's own message wins: it explains a late payment or a mismatched amount being
+/// refunded (checkout_status late_payment / refund).
+String checkoutEndedText(Json cs) {
+  final m = '${cs['message'] ?? ''}'.trim();
+  if (m.isNotEmpty) return m;
+  if (cs['status'] == 'EXPIRED') return 'The payment page timed out. Nothing was charged.';
+  return (cs['failure_reason'] as String?) ?? 'The payment did not go through. Nothing was charged.';
+}
+
+/// Simulated (test) checkouts mark an order paid without a card. A release build only offers them
+/// when the restaurant has switched `test_checkout` on in its app settings.
+bool get testCheckoutAllowed => !kReleaseMode || brandStore.config.feature('test_checkout', false);
+
+/// Runs the checkout for [checkout] (from place_order / book_reservation) and returns the final
+/// checkout_status. Use [payOutcome] on it: anything that is not PAID or a clear "not paid" is
+/// [PayOutcome.unsure] and must be checked again later, never retried as a new payment.
+/// The sheet sits above the bottom navigation and only its own buttons close it, so a stray tap
+/// can't abandon a payment half way.
 Future<Json?> runToastCheckout(BuildContext context, Json checkout, {required String title}) async {
-  final r = await pcdSheet<Json>(context, (c) => _CheckoutSheet(checkout: checkout, title: title));
-  if (r?['status'] == 'PAID' || r?['status'] == 'CANCELLED') return r;
+  final r = await pcdSheet<Json>(context, (c) => _CheckoutSheet(checkout: checkout, title: title), root: true, dismissible: false);
+  if (payOutcome(r) != PayOutcome.unsure) return r;
   final sessionRef = checkout['session_ref'] as String?;
   if (sessionRef == null) return r;
   try {
     return {...checkout, ...?r, ...await api.checkoutStatus(sessionRef)};
   } catch (_) {
-    return r;
+    return {...checkout, ...?r};
   }
+}
+
+/// Asks the backend (and, for a live checkout, Toast) where a checkout stands now.
+Future<Json> recheckCheckout(Json checkout) async {
+  final ref = '${checkout['session_ref']}';
+  if (checkout['mode'] != 'SIMULATED') {
+    try {
+      await api.checkoutLive(ref, 'verify');
+    } catch (_) {}
+  }
+  return {...checkout, ...await api.checkoutStatus(ref)};
 }
 
 class _CheckoutSheet extends StatefulWidget {
@@ -49,6 +96,8 @@ class _CheckoutSheetState extends State<_CheckoutSheet> with WidgetsBindingObser
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    // a reopened live checkout may already have been paid on Toast's page
+    opened = !simulated && status == 'OPEN' && (cs['checkout_url'] as String?)?.isNotEmpty == true;
     _poll = Timer.periodic(const Duration(seconds: 3), (_) => _check());
   }
 
@@ -113,7 +162,7 @@ class _CheckoutSheetState extends State<_CheckoutSheet> with WidgetsBindingObser
         if (url == null || url.isEmpty) {
           final r = await api.checkoutLive(ref, 'create');
           url = (r['checkout_url'] ?? asJson(r['checkout'])['checkout_url']) as String?;
-          setState(() => cs = {...cs, 'checkout_url': url});
+          if (mounted) setState(() => cs = {...cs, 'checkout_url': url});
         }
         if (url == null || url.isEmpty) throw const QsrApiException('Toast did not return a payment page. Please try again.');
         opened = true;
@@ -122,15 +171,27 @@ class _CheckoutSheetState extends State<_CheckoutSheet> with WidgetsBindingObser
 
   Future<void> _simulate(String outcome) => _act(() async {
         final r = await api.checkoutSimulate(ref, outcome);
-        setState(() => cs = {...cs, ...r});
+        if (mounted) setState(() => cs = {...cs, ...r});
         await _check();
       });
 
+  /// Closing without paying. A live page the guest already opened may have been paid there, so
+  /// Toast is asked first; the backend only cancels a checkout nobody can still pay.
   Future<void> _cancel() async {
+    if (busy) return;
+    setState(() => busy = true);
+    if (opened && !simulated) {
+      await _verify();
+      if (!mounted) return;
+      if (status == 'PAID') return; // _finish closes the sheet
+    }
+    var r = cs;
     try {
-      await api.checkoutCancel(ref);
-    } catch (_) {}
-    if (mounted) Navigator.pop(context, {...cs, 'status': 'CANCELLED'});
+      r = {...cs, ...await api.checkoutCancel(ref)};
+    } catch (_) {
+      // offline: leave it as it is; the order screen checks again
+    }
+    if (mounted) Navigator.pop(context, r);
   }
 
   @override
@@ -138,63 +199,80 @@ class _CheckoutSheetState extends State<_CheckoutSheet> with WidgetsBindingObser
     final amount = cents((cs['amount_cents'] as num?) ?? 0);
     final paid = status == 'PAID';
     final failed = const {'FAILED', 'EXPIRED', 'CANCELLED'}.contains(status);
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Row(children: [
-        Expanded(child: DotTitle(paid ? 'Paid' : (failed ? 'Payment not completed' : 'Pay with Toast'), size: 22, h: 1.25)),
-        Tx(amount, size: 18, w: w7),
-      ]),
-      const SizedBox(height: 6),
-      Tx(widget.title, size: 13, c: C.dim),
-      const SizedBox(height: 16),
-      if (paid)
+    return PopScope(
+      canPop: false,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(children: [
-          Container(width: 34, height: 34, alignment: Alignment.center, decoration: const BoxDecoration(shape: BoxShape.circle, color: C.success), child: const Ic(Ic.check, size: 18, color: C.white, stroke: 2.4)),
-          const SizedBox(width: 12),
-          Expanded(child: Tx('Toast confirmed your payment${cs['card'] is Map ? ' (${asJson(cs['card'])['brand'] ?? 'card'} ···· ${asJson(cs['card'])['last4'] ?? ''})' : ''}.', size: 14, c: C.soft, h: 1.45)),
-        ])
-      else if (failed) ...[
-        Tx(
-          status == 'EXPIRED'
-              ? 'The payment page timed out. Nothing was charged.'
-              : (cs['failure_reason'] as String?) ?? 'The payment did not go through. Nothing was charged.',
-          size: 14,
-          c: C.soft,
-          h: 1.45,
-        ),
+          Expanded(child: DotTitle(paid ? 'Paid' : (failed ? 'Payment not completed' : 'Pay with Toast'), size: 22, h: 1.25)),
+          Tx(amount, size: 18, w: w7),
+        ]),
+        const SizedBox(height: 6),
+        Tx(widget.title, size: 13, c: C.dim),
         const SizedBox(height: 16),
-        Pill('Close', onTap: () => Navigator.pop(context, cs)),
-      ] else if (simulated) ...[
-        Panel(
-          r: 14,
-          pad: const EdgeInsets.all(14),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Tx('Toast checkout · test mode', size: 11, w: w7, ls: 2, upper: true, c: C.dim),
-            const SizedBox(height: 6),
-            Tx('This restaurant is connected to Toast in test mode. No card is charged. Choose what Toast answers:', size: 13, c: C.mute, h: 1.45),
-          ]),
-        ),
-        const SizedBox(height: 14),
-        Pill(busy ? 'Waiting for Toast…' : 'Pay $amount', onTap: busy ? null : () => _simulate('PAID')),
-        const SizedBox(height: 10),
-        Pill('Card declined (test)', outline: true, onTap: busy ? null : () => _simulate('DECLINED')),
-        const SizedBox(height: 10),
-        Center(child: Tap(onTap: _cancel, child: Padding(padding: const EdgeInsets.all(8), child: Tx('Cancel', size: 13, c: C.dim, deco: TextDecoration.underline)))),
-      ] else ...[
-        Tx(
-          opened
-              ? 'Finish paying on Toast\'s page. This updates by itself when Toast confirms the payment.'
-              : 'You\'ll pay on Toast\'s secure page. Your order goes to the kitchen as soon as Toast confirms it.',
-          size: 14,
-          c: C.mute,
-          h: 1.5,
-        ),
-        const SizedBox(height: 16),
-        Pill(busy ? 'Opening…' : (opened ? 'Open the payment page again' : 'Continue to Toast'), onTap: busy ? null : _open),
-        if (opened) ...[const SizedBox(height: 10), Pill('I\'ve paid', outline: true, onTap: busy ? null : () => _act(_verify))],
-        const SizedBox(height: 10),
-        Center(child: Tap(onTap: _cancel, child: Padding(padding: const EdgeInsets.all(8), child: Tx('Cancel', size: 13, c: C.dim, deco: TextDecoration.underline)))),
-      ],
-      if (err != null) Padding(padding: const EdgeInsets.only(top: 10), child: Tx(err!, size: 13, c: C.red, align: TextAlign.center)),
-    ]);
+        if (paid)
+          Semantics(
+            liveRegion: true,
+            child: Row(children: [
+              Container(width: 34, height: 34, alignment: Alignment.center, decoration: const BoxDecoration(shape: BoxShape.circle, color: C.success), child: const Ic(Ic.check, size: 18, color: C.white, stroke: 2.4)),
+              const SizedBox(width: 12),
+              Expanded(child: Tx('Toast confirmed your payment${cs['card'] is Map ? ' (${asJson(cs['card'])['brand'] ?? 'card'} ···· ${asJson(cs['card'])['last4'] ?? ''})' : ''}.', size: 14, c: C.soft, h: 1.45)),
+            ]),
+          )
+        else if (failed) ...[
+          Semantics(
+            liveRegion: true,
+            child: Tx(checkoutEndedText(cs), size: 14, c: C.soft, h: 1.45),
+          ),
+          const SizedBox(height: 16),
+          Pill('Close', onTap: () => Navigator.pop(context, cs)),
+        ] else if (simulated && !testCheckoutAllowed) ...[
+          Tx('Online payment isn\'t switched on for this restaurant yet, so nothing can be charged. Please call the restaurant to order.', size: 14, c: C.mute, h: 1.5),
+          const SizedBox(height: 16),
+          Pill('Close', outline: true, onTap: busy ? null : _cancel),
+        ] else if (simulated) ...[
+          Panel(
+            r: 14,
+            pad: const EdgeInsets.all(14),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Tx('Toast checkout · test mode', size: 11, w: w7, ls: 2, upper: true, c: C.dim),
+              const SizedBox(height: 6),
+              Tx('This restaurant is connected to Toast in test mode. No card is charged. Choose what Toast answers:', size: 13, c: C.mute, h: 1.45),
+            ]),
+          ),
+          const SizedBox(height: 14),
+          Pill(busy ? 'Waiting for Toast…' : 'Pay $amount', onTap: busy ? null : () => _simulate('PAID')),
+          const SizedBox(height: 10),
+          Pill('Card declined (test)', outline: true, onTap: busy ? null : () => _simulate('DECLINED')),
+          const SizedBox(height: 6),
+          _cancelLink('Cancel'),
+        ] else ...[
+          Tx(
+            opened
+                ? 'Finish paying on Toast\'s page. This updates by itself when Toast confirms the payment.'
+                : 'You\'ll pay on Toast\'s secure page. Your order goes to the kitchen as soon as Toast confirms it.',
+            size: 14,
+            c: C.mute,
+            h: 1.5,
+          ),
+          const SizedBox(height: 16),
+          Pill(busy ? 'Checking with Toast…' : (opened ? 'Open the payment page again' : 'Continue to Toast'), onTap: busy ? null : _open),
+          if (opened) ...[const SizedBox(height: 10), Pill('I\'ve paid', outline: true, onTap: busy ? null : () => _act(_verify))],
+          const SizedBox(height: 6),
+          _cancelLink(opened ? 'Close' : 'Cancel'),
+        ],
+        if (err != null) Padding(padding: const EdgeInsets.only(top: 10), child: Semantics(liveRegion: true, child: Tx(err!, size: 13, c: C.red, align: TextAlign.center))),
+      ]),
+    );
   }
+
+  Widget _cancelLink(String label) => Center(
+        child: Tap(
+          onTap: busy ? null : _cancel,
+          label: label,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 44, minWidth: 88),
+            child: Center(widthFactor: 1, heightFactor: 1, child: Tx(label, size: 13, c: C.dim, deco: TextDecoration.underline)),
+          ),
+        ),
+      );
 }

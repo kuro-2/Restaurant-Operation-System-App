@@ -30,6 +30,12 @@ Future<void> initBackend() async {
 CustomerApi get api => _apiCache ??= CustomerApi(brandId: pcdBrandId);
 CustomerApi? _apiCache;
 
+/// Tests only: answer every backend call with [fake] (null puts the real one back).
+void debugUseApi(CustomerApi? fake) {
+  _apiCache = fake;
+  _online = fake != null;
+}
+
 /// The restaurant's app settings (PCD Kitchen → Branding / Holiday themes / Content / Concierge / Features).
 final brandStore = BrandStore(
   slug: pcdSlug,
@@ -70,7 +76,23 @@ class Live {
   final List<Json> rewards, offers;
 
   bool get signedIn => userId != null;
+
+  /// The Cut is by invitation: a signed-in account is a member only once my_profile says its
+  /// membership is ACTIVE (activate_membership with an invitation code). Everyone else, signed in
+  /// or not, gets the guest screens.
+  Json get membership => asJson(profile?['membership']);
+  bool get isMember => signedIn && membership['status'] == 'ACTIVE';
   String? get guestToken => guest?['token'] as String?;
+
+  /// Guest sessions this phone used before the guest corrected their details.
+  List<String> get previousGuestTokens => [for (final t in asJsonList(guest?['previous_tokens'])) if (t['token'] != null) '${t['token']}'];
+
+  /// The guest token a reservation or order was made with (null for a signed-in account).
+  String? guestTokenFor(String? id) {
+    if (signedIn) return null;
+    final r = [...reservations, ...orders].where((x) => x['id'] == id).firstOrNull;
+    return (r?['_guest_token'] as String?) ?? guestToken;
+  }
   bool get canTransact => signedIn || guestToken != null;
   Json get loyalty => asJson(profile?['loyalty']);
   String get first => (profile?['first_name'] as String?)?.trim().isNotEmpty == true ? profile!['first_name'] as String : ((guest?['name'] as String?)?.split(' ').first ?? '');
@@ -91,20 +113,30 @@ class Live {
   int get minRedeem => asInt(program['min_redeem_points'], 0);
   int get tierRank => [for (final t in (program['tiers'] as List? ?? const [])) (t as Map)['key']].indexOf(tierKey);
 
+  /// Statuses that are still ahead of the guest (the backend's reservations.status values).
+  static const liveStatuses = {'PENDING_PAYMENT', 'REQUESTED', 'CONFIRMED', 'ARRIVED', 'LATE', 'SEATED'};
+
+  /// The server's is_upcoming when it sends it (reservation_json), otherwise worked out here.
   List<Json> get upcomingReservations {
     final now = DateTime.now();
     return [
       for (final r in reservations)
-        if (const {'CONFIRMED', 'PENDING', 'PENDING_PAYMENT', 'SEATED'}.contains(r['status']) &&
-            (DateTime.tryParse('${r['start_at']}')?.isAfter(now.subtract(const Duration(hours: 3))) ?? false))
+        if (r['is_upcoming'] is bool
+            ? r['is_upcoming'] as bool
+            : liveStatuses.contains(r['status']) && (DateTime.tryParse('${r['start_at']}')?.isAfter(now.subtract(const Duration(hours: 3))) ?? false))
           r,
     ]..sort((a, b) => '${a['start_at']}'.compareTo('${b['start_at']}'));
   }
 
-  /// The newest order that is still moving.
+  /// The newest order that is still moving. An order whose pickup time is more than 12 hours
+  /// gone (staff never tapped Complete) is not shown as live any more.
   Json? get activeOrder {
+    final cutoff = DateTime.now().subtract(const Duration(hours: 12));
     for (final o in orders) {
-      if (!const {'COMPLETED', 'CANCELLED', 'REFUNDED', 'PENDING_PAYMENT'}.contains(o['status'])) return o;
+      if (const {'COMPLETED', 'CANCELLED', 'REFUNDED', 'PENDING_PAYMENT'}.contains(o['status'])) continue;
+      final at = DateTime.tryParse('${o['promised_at'] ?? o['placed_at'] ?? ''}');
+      if (at != null && at.isBefore(cutoff)) continue;
+      return o;
     }
     return null;
   }
@@ -212,10 +244,24 @@ class LiveStore extends Notifier<Live> {
         final v = await api.myVouchers().catchError((_) => <Json>[]);
         state = state.copy(profile: prof, reservations: res, orders: ord, vouchers: v);
       } else if (state.guestToken != null) {
-        final res = await api.myReservations(guestToken: state.guestToken);
-        final ord = await api.myOrders(guestToken: state.guestToken);
+        final res = [...await api.myReservations(guestToken: state.guestToken)];
+        final ord = [...await api.myOrders(guestToken: state.guestToken)];
+        // bookings and orders made before the guest corrected their details stay listed (and
+        // manageable) under the guest session they were made with
+        final seen = {for (final r in res) r['id']}, seenO = {for (final o in ord) o['id']};
+        for (final t in state.previousGuestTokens) {
+          try {
+            for (final r in await api.myReservations(guestToken: t)) {
+              if (seen.add(r['id'])) res.add({...r, '_guest_token': t});
+            }
+            for (final o in await api.myOrders(guestToken: t)) {
+              if (seenO.add(o['id'])) ord.add({...o, '_guest_token': t});
+            }
+          } catch (_) {}
+        }
         state = state.copy(reservations: res, orders: ord);
       }
+      await settleReplacements();
     } catch (_) {
       // offline or a sign-in that expired: keep what we have
     } finally {
@@ -258,11 +304,29 @@ class LiveStore extends Notifier<Live> {
     await refresh();
   }
 
+  /// Signs out and leaves nothing personal on this phone: the account, the guest details, the
+  /// saved demo record (profile, family, history), the concierge chat and every bag.
   Future<void> signOut() async {
     try {
       await api.signOut();
     } catch (_) {}
-    state = Live(guest: state.guest, program: state.program, rewards: state.rewards, offers: state.offers);
+    await forgetThisPhone();
+  }
+
+  /// Clears everything personal kept on this phone without touching the account (also how a
+  /// guest without an account "logs out").
+  Future<void> forgetThisPhone() async {
+    state = Live(program: state.program, rewards: state.rewards, offers: state.offers);
+    final pcd = ref.read(pcdProvider.notifier);
+    pcd.resetDemo();
+    pcd.clearChats();
+    pcd.signOut();
+    ref.read(bagProvider.notifier).clearAll();
+    try {
+      final p = await SharedPreferences.getInstance();
+      await p.remove(_kGuest);
+      await p.remove(_kReplacing);
+    } catch (_) {}
   }
 
   /// Continue without an account: a guest session the restaurant can reach you on.
@@ -274,6 +338,98 @@ class LiveStore extends Notifier<Live> {
     await p.setString(_kGuest, jsonEncode(j));
   }
 
+  /// Activates The Cut with the invitation code. Returns true when the account is a member now.
+  Future<bool> activateMembership(String code) async {
+    final p = await api.activateMembership(code);
+    if (p != null) state = state.copy(profile: p);
+    await refresh(quiet: true);
+    return state.isMember;
+  }
+
+  /// New details for a guest without an account: a new guest session (the old one keeps the
+  /// bookings and orders already made with it; everything from now on uses the new details).
+  Future<void> changeGuestDetails({required String name, required String phone, String? email}) async {
+    final old = state.guest;
+    await continueAsGuest(name: name, phone: phone, email: email);
+    final prior = [...asJsonList(old?['previous_tokens']), if (old?['token'] != null) <String, dynamic>{'token': old!['token']}];
+    if (prior.length > 3) prior.removeRange(0, prior.length - 3);
+    final j = {...?state.guest, if (prior.isNotEmpty) 'previous_tokens': prior};
+    state = state.copy(guest: j);
+    try {
+      final p = await SharedPreferences.getInstance();
+      await p.setString(_kGuest, jsonEncode(j));
+    } catch (_) {}
+  }
+
+  // ---- changing a reservation: the old table stays until the new one is confirmed ----
+
+  static const _kReplacing = 'pcdReplacing';
+
+  /// new reservation id -> the one it replaces. The old one is cancelled only once OpenTable has
+  /// confirmed the new one; if the new one is declined, the old one is simply kept.
+  Future<void> replaceWhenConfirmed(String newId, String oldId) async {
+    final m = await _replacing();
+    m[newId] = oldId;
+    await _saveReplacing(m);
+    await settleReplacements();
+  }
+
+  Future<Map<String, String>> _replacing() async {
+    try {
+      final p = await SharedPreferences.getInstance();
+      final raw = p.getString(_kReplacing);
+      if (raw == null) return {};
+      return {for (final e in (jsonDecode(raw) as Map).entries) '${e.key}': '${e.value}'};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  Future<void> _saveReplacing(Map<String, String> m) async {
+    try {
+      final p = await SharedPreferences.getInstance();
+      m.isEmpty ? await p.remove(_kReplacing) : await p.setString(_kReplacing, jsonEncode(m));
+    } catch (_) {}
+  }
+
+  bool _settling = false;
+
+  /// Releases an old table whose replacement OpenTable has now confirmed, and forgets a change
+  /// whose new table was declined (the old one stays booked). Runs after every refresh.
+  Future<void> settleReplacements() async {
+    if (_settling) return;
+    _settling = true;
+    try {
+      final m = await _replacing();
+      if (m.isEmpty) return;
+      var changed = false;
+      for (final e in [...m.entries]) {
+        final r = state.reservations.where((x) => x['id'] == e.key).firstOrNull;
+        if (r == null) continue;
+        final st = '${r['status']}';
+        if (const {'CONFIRMED', 'ARRIVED', 'LATE', 'SEATED', 'COMPLETED'}.contains(st)) {
+          try {
+            await api.cancelReservation(e.value, guestToken: state.guestTokenFor(e.value), reason: 'Changed in the app');
+            state = state.copy(reservations: [for (final x in state.reservations) x['id'] == e.value ? {...x, 'status': 'CANCELLED'} : x]);
+            m.remove(e.key);
+            changed = true;
+          } catch (_) {
+            // try again on the next refresh
+          }
+        } else if (!const {'REQUESTED', 'PENDING_PAYMENT'}.contains(st)) {
+          m.remove(e.key); // the new table didn't happen: the old one stays
+          changed = true;
+        }
+      }
+      if (changed) await _saveReplacing(m);
+    } finally {
+      _settling = false;
+    }
+  }
+
+  /// The reservation a pending change will release once the new one is confirmed, if any.
+  Future<String?> replacedBy(String newId) async => (await _replacing())[newId];
+
   Future<Json> book(Json p) async {
     final r = await api.bookReservation({
       ...p,
@@ -284,9 +440,23 @@ class LiveStore extends Notifier<Live> {
     return r;
   }
 
-  Future<void> cancelReservation(String id) async {
-    await api.cancelReservation(id, guestToken: state.signedIn ? null : state.guestToken, reason: 'Cancelled in the app');
+  /// Cancels a reservation. The answer carries `message` (what happens to a deposit) and `refund`.
+  Future<Json> cancelReservation(String id) async {
+    final r = await api.cancelReservation(id, guestToken: state.guestTokenFor(id), reason: 'Cancelled in the app');
     await refresh(quiet: true);
+    return r;
+  }
+
+  /// Tells the restaurant the guest is on the way (0) or about [minutes] late
+  /// (reservation_guest_eta). Returns the updated reservation.
+  Future<Json> sendEta(String reservationId, int minutes) async {
+    final out = await pcdEtaRpc(reservationId, state.guestTokenFor(reservationId), minutes);
+    final r = out is Map ? Map<String, dynamic>.from(out) : <String, dynamic>{};
+    if (r['id'] != null) {
+      state = state.copy(reservations: [for (final x in state.reservations) x['id'] == r['id'] ? r : x]);
+    }
+    unawaited(refresh(quiet: true));
+    return r;
   }
 
   Future<Json> redeem(String rewardId) async {
@@ -302,6 +472,18 @@ class LiveStore extends Notifier<Live> {
 }
 
 final liveProvider = NotifierProvider<LiveStore, Live>(LiveStore.new);
+
+/// public.reservation_guest_eta(p_reservation_id, p_guest_token, p_minutes). Tests swap it.
+Future<Object?> Function(String reservationId, String? guestToken, int minutes) pcdEtaRpc = (id, token, minutes) =>
+    QsrConfig.client.rpc('reservation_guest_eta', params: {'p_reservation_id': id, 'p_guest_token': token, 'p_minutes': minutes});
+
+/// The restaurant's gift card page (PCD Kitchen → Content, gift_card_url) when gift cards are on;
+/// null when there is nowhere to buy one (then no screen offers it).
+String? giftCardUrl() {
+  final cfg = brandStore.config;
+  final u = cfg.text('gift_card_url', '').trim();
+  return cfg.feature('gift_cards') && u.startsWith('https://') ? u : null;
+}
 
 /// Menu, prices, offers and opening state for one restaurant.
 final bootProvider = FutureProvider.family<BootData, String>((ref, storeId) => api.boot(storeId: storeId));

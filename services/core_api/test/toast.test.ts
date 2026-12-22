@@ -83,3 +83,26 @@ test("business date uses 4 AM local cutoff", () => {
   // 4:30 AM New York belongs to Dec 14
   assert.equal(businessDate(new Date("2026-12-14T09:30:00Z"), "America/New_York"), 20261214);
 });
+
+test("a login running when the token is invalidated (401) is not cached", async () => {
+  let release: () => void = () => {};
+  const gate = new Promise<void>((r) => (release = r));
+  let n = 0;
+  const cache = new ToastTokenCache(async () => {
+    n++;
+    if (n === 1) await gate;
+    return { token: { accessToken: `tok${n}`, expiresIn: DAY_S, tokenType: "Bearer" } };
+  });
+  const first = cache.getAccessToken();
+  cache.invalidate();
+  release();
+  assert.equal(await first, "tok1");
+  assert.equal(cache.needsRefresh(), true);
+  assert.equal(await cache.getAccessToken(), "tok2");
+});
+
+test("a login answer without a token is an error and is not cached", async () => {
+  const cache = new ToastTokenCache(async () => ({ token: { accessToken: "", expiresIn: DAY_S, tokenType: "Bearer" } }));
+  await assert.rejects(() => cache.getAccessToken());
+  assert.equal(cache.needsRefresh(), true);
+});

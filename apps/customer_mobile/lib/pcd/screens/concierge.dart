@@ -12,10 +12,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:uuid/uuid.dart';
 
+import '../data.dart';
 import '../live.dart';
 import '../state.dart';
 import '../ui.dart';
+import 'reserve.dart' show bookTable, bookingProblem;
 
 typedef Msg = Map<String, dynamic>; // {who: 'me'|'ai', text, card?, chips?}
 
@@ -50,15 +53,15 @@ class _ConciergeState extends ConsumerState<ConciergeScreen> {
     return ce.ConciergeContext(
       now: DateTime.now(),
       firstName: l.first,
-      member: l.signedIn,
-      tierName: l.signedIn ? l.tierName : null,
-      points: l.signedIn ? l.points : null,
-      pointsValueCents: l.signedIn ? l.pointsValueCents : null,
+      member: l.isMember,
+      tierName: l.isMember ? l.tierName : null,
+      points: l.isMember ? l.points : null,
+      pointsValueCents: l.isMember ? l.pointsValueCents : null,
       pointsLabel: l.pointsLabel,
       earnRate: l.earnRate,
       nextTierName: l.nextTier?['name'] as String?,
       toNextTier: l.nextTier == null ? null : l.toNextTier,
-      perk: l.signedIn && l.perks.isNotEmpty ? '${l.tierName} perk: ${l.perks.length > 1 ? l.perks[1] : l.perks.first}.' : null,
+      perk: l.isMember && l.perks.isNotEmpty ? '${l.tierName} perk: ${l.perks.length > 1 ? l.perks[1] : l.perks.first}.' : null,
       offers: [
         for (final o in l.offers)
           if (o['source'] != 'TOAST') {'title': o['title'], 'subtitle': o['subtitle'], if (o['code'] != null) 'code': o['code']},
@@ -158,8 +161,14 @@ class _ConciergeState extends ConsumerState<ConciergeScreen> {
     return _venue(key)?.storeId ?? venues().where((v) => v.key == key).firstOrNull?.storeId;
   }
 
-  /// Books the table on the card through OpenTable: the asked-for time, or the nearest open one.
+  /// Cards with a booking in flight (a second tap never starts a second booking).
+  final Set<int> _booking = {};
+
+  /// Looks up the card's time on OpenTable. An exact match with no cover books straight away;
+  /// a cover is shown first (paid on Toast before OpenTable), and a different time is only
+  /// offered, never booked without the guest choosing it.
   Future<void> _bookCard(int i, Map<String, dynamic> c) async {
+    if (_booking.contains(i)) return;
     final storeId = _storeFor(c);
     final l = ref.read(liveProvider);
     if (storeId == null) {
@@ -174,7 +183,8 @@ class _ConciergeState extends ConsumerState<ConciergeScreen> {
     final date = DateTime.tryParse('${c['date']}') ?? DateTime.now();
     final party = (c['party'] as num?)?.toInt() ?? 2;
     final want = '${c['time'] ?? '19:30'}';
-    _followUp(i, {'busy': true}, '');
+    _booking.add(i);
+    _followUp(i, {'busy': true, 'store_id': storeId, 'spot': c['spot'], if (c['occ'] != null) 'occ': c['occ']}, '');
     try {
       final a = await api.availability(storeId, date, party);
       final slots = [
@@ -182,26 +192,97 @@ class _ConciergeState extends ConsumerState<ConciergeScreen> {
           if ((s as Map)['available'] == true) asJson(s),
       ];
       if (slots.isEmpty) {
-        _followUp(i, {'busy': false}, 'Nothing is open for $party on that day at ${c['spot']}. Want to try another day or another restaurant?');
+        _followUp(i, {'busy': false}, (a['message'] as String?) ?? 'Nothing is open for $party on that day at ${c['spot']}. Want to try another day or another restaurant?');
         return;
       }
       int mins(String t) => int.parse(t.split(':')[0]) * 60 + int.parse(t.split(':')[1]);
       slots.sort((x, y) => (mins('${x['time']}') - mins(want)).abs().compareTo((mins('${y['time']}') - mins(want)).abs()));
-      final slot = slots.first;
-      final res = await ref.read(liveProvider.notifier).book({
-        'store_id': storeId,
-        'start_at': slot['start_at'],
-        'party_size': party,
-        if ((c['occ'] as String?)?.isNotEmpty == true) 'occasion': c['occ'],
-      });
-      final moved = slot['time'] != want ? ' ${slot['label']} was the closest open time.' : '';
-      _followUp(
-        i,
-        {'open': false, 'busy': false, 'line': '${res['local_time']} · $party guests', 'confirmation': res['confirmation']},
-        'Booked at ${c['spot']}, ${res['local_time']}.$moved${res['confirmation'] != null ? ' Confirmation ${res['confirmation']}.' : ''} What else can I set up?',
-      );
+      // live OpenTable times carry no cover: the backend quotes the few we offer
+      final exact = slots.first['time'] == want ? await quoteSlotCover(storeId, party, slots.first) : null;
+      final alts = <Map<String, dynamic>>[];
+      for (final s0 in slots.take(3)) {
+        final s = await quoteSlotCover(storeId, party, s0);
+        alts.add({...s, 'cover_view': _coverJson(coverFor(a, s, party))});
+      }
+      if (exact == null) {
+        final names = [for (final s in alts) '${s['label']}'];
+        _followUp(i, {'busy': false, 'alts': alts, 'party': party}, '${ce.clockFull(mins(want))} isn\'t open at ${c['spot']}. The closest times are ${_list(names)}. Tap one and I\'ll book it.');
+        return;
+      }
+      final cover = coverFor(a, exact, party);
+      if (cover.any) {
+        _followUp(i, {'busy': false, 'pick': {...exact, 'cover_view': _coverJson(cover)}, 'party': party},
+            '${exact['label']} is open. ${coverLine(cover, party, cents)}${cover.policy.isNotEmpty ? ' ${cover.policy}' : ''}');
+        return;
+      }
+      _booking.remove(i);
+      await _bookSlot(i, {...c, 'store_id': storeId, 'party': party}, exact);
     } catch (e) {
       _followUp(i, {'busy': false}, QsrApiException.from(e).friendly);
+    } finally {
+      _booking.remove(i);
+    }
+  }
+
+  Map<String, dynamic> _coverJson(Cover c) => {'total_cents': c.totalCents, 'per_guest_cents': c.perGuestCents, 'label': c.label, 'policy': c.policy};
+
+  String _list(List<String> xs) => xs.length < 2 ? xs.join() : '${xs.sublist(0, xs.length - 1).join(', ')} and ${xs.last}';
+
+  /// Books one chosen time under the cover rule (Toast first when there is a cover).
+  Future<void> _bookSlot(int i, Map<String, dynamic> c, Map<String, dynamic> slot) async {
+    if (_booking.contains(i)) return;
+    _booking.add(i);
+    final party = (c['party'] as num?)?.toInt() ?? 2;
+    final key = (c['key'] as String?) ?? const Uuid().v4();
+    _followUp(i, {'busy': true, 'key': key}, '');
+    try {
+      final out = await bookTable(
+        context,
+        ref,
+        {
+          'store_id': c['store_id'],
+          'start_at': slot['start_at'],
+          'party_size': party,
+          if ((c['occ'] as String?)?.isNotEmpty == true) 'occasion': c['occ'],
+          ...slotBookingFields(slot, coverFor(const {}, slot, party)),
+          'idempotency_key': key,
+        },
+        title: '${c['spot']} · ${slot['label']}',
+      );
+      if (!mounted) return;
+      final r = out.reservation;
+      if (out.ok) {
+        final asked = out.state == BookingState.requested;
+        _followUp(
+          i,
+          {'open': false, 'busy': false, 'requested': asked, 'line': '${r['local_time']} · $party guests', 'confirmation': r['confirmation'], 'alts': null, 'pick': null},
+          asked
+              ? 'Request sent to ${c['spot']} for ${r['local_time']}. OpenTable is confirming it; you\'ll see it as Confirmed in Reserve.'
+              : 'Booked at ${c['spot']}, ${r['local_time']}.${r['confirmation'] != null ? ' Confirmation ${r['confirmation']}.' : ''} What else can I set up?',
+        );
+      } else {
+        // a held deposit keeps its key (so paying later finishes the same booking); anything else starts fresh
+        _followUp(i, {'busy': false, if (out.state != BookingState.payment) 'key': null}, bookingProblem(out));
+      }
+    } catch (e) {
+      _followUp(i, {'busy': false}, QsrApiException.from(e).friendly);
+    } finally {
+      _booking.remove(i);
+    }
+  }
+
+  Future<void> _cancelCard(int i, Map<String, dynamic> c) async {
+    if (_booking.contains(i)) return;
+    _booking.add(i);
+    _followUp(i, {'busy': true}, '');
+    try {
+      final out = await ref.read(liveProvider.notifier).cancelReservation('${c['id']}');
+      final money = '${out['message'] ?? ''}'.trim();
+      _followUp(i, {'open': false, 'busy': false, 'confirm': false}, 'Done. It\'s cancelled and OpenTable has been told.${money.isEmpty ? '' : ' $money'}');
+    } catch (e) {
+      _followUp(i, {'busy': false, 'confirm': false}, QsrApiException.from(e).friendly);
+    } finally {
+      _booking.remove(i);
     }
   }
 
@@ -319,6 +400,39 @@ class _ConciergeState extends ConsumerState<ConciergeScreen> {
         ),
       );
 
+  /// The other open times (and a chosen time's cover) on a booking or evening-plan card.
+  List<Widget> _choices(int i, Map<String, dynamic> c) {
+    final busyNow = c['busy'] == true;
+    final alts = [for (final a in (c['alts'] as List? ?? const [])) asJson(a)];
+    final pick = c['pick'] is Map ? asJson(c['pick']) : null;
+    final pickCover = pick == null ? Cover.none : _coverOf(pick);
+    return [
+      if (alts.isNotEmpty) ...[
+        const SizedBox(height: 10),
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          for (final a in alts)
+            Chip2(
+              _coverOf(a).any ? '${a['label']} · ${cents(_coverOf(a).totalCents)}' : '${a['label']}',
+              on: pick?['start_at'] == a['start_at'],
+              h: 44,
+              size: 13,
+              pad: 14,
+              onTap: busyNow ? null : () => _coverOf(a).any ? _followUp(i, {'pick': a}, '') : _bookSlot(i, c, a),
+            ),
+        ]),
+      ],
+      if (pick != null && pickCover.any) ...[
+        const SizedBox(height: 10),
+        Tx(coverLine(pickCover, (c['party'] as num?)?.toInt() ?? 2, cents), size: 12, c: C.soft, h: 1.45),
+        if (pickCover.policy.isNotEmpty) Tx(pickCover.policy, size: 12, c: C.dim, h: 1.45),
+        const SizedBox(height: 8),
+        _btn(busyNow ? 'Opening Toast…' : 'Continue to ${pickCover.name} · ${cents(pickCover.totalCents)}', busyNow ? () {} : () => _bookSlot(i, c, pick)),
+      ],
+    ];
+  }
+
+  Cover _coverOf(Map<String, dynamic> slot) => slot['cover_view'] is Map ? coverFor(const {}, {'cover': slot['cover_view']}, 1) : Cover.none;
+
   Widget _lbl(String s) => Tx(s, size: 10, w: w7, ls: 2, c: C.red, upper: true);
   Widget _btn(String label, VoidCallback onTap, {bool outline = false, double h = 42}) => Pill(label, h: h, size: 12, w: outline ? w6 : w7, ls: 1, outline: outline, onTap: onTap);
 
@@ -328,8 +442,12 @@ class _ConciergeState extends ConsumerState<ConciergeScreen> {
     switch (c['type']) {
       case 'book':
         final occ = (c['occ'] ?? '') as String;
+        final busyNow = c['busy'] == true;
+        final alts = [for (final a in (c['alts'] as List? ?? const [])) asJson(a)];
+        final pick = c['pick'] is Map ? asJson(c['pick']) : null;
+        final pickCover = pick == null ? Cover.none : _coverOf(pick);
         return _shell(Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          _lbl(open ? (occ.isNotEmpty ? '$occ · Ready to Book' : 'Ready to Book') : 'Booked · OpenTable'),
+          _lbl(open ? (occ.isNotEmpty ? '$occ · Ready to Book' : 'Ready to Book') : (c['requested'] == true ? 'Requested · OpenTable' : 'Booked · OpenTable')),
           const SizedBox(height: 6),
           Tx('${c['spot']}', size: 16, w: w6),
           const SizedBox(height: 6),
@@ -338,12 +456,13 @@ class _ConciergeState extends ConsumerState<ConciergeScreen> {
             const SizedBox(height: 6),
             Tx(open ? '${c['note']}' : 'Saved to My Reservations${c['confirmation'] != null ? ' · #${c['confirmation']}' : ''}.', size: 12, c: C.dim),
           ],
-          if (open) ...[
+          if (open) ..._choices(i, c),
+          if (open && !(pick != null && pickCover.any)) ...[
             const SizedBox(height: 10),
             Row(children: [
-              Expanded(child: _btn(c['busy'] == true ? 'Booking…' : 'Confirm', c['busy'] == true ? () {} : () => _bookCard(i, c))),
+              Expanded(child: _btn(busyNow ? 'Booking…' : (alts.isNotEmpty ? 'Check Again' : 'Confirm'), busyNow ? () {} : () => _bookCard(i, c))),
               const SizedBox(width: 8),
-              Expanded(child: _btn('Other times', () => context.go('/reserve'), outline: true)),
+              Expanded(child: _btn('Other times', () => context.go(_storeFor(c) == null ? '/reserve' : '/reserve?view=book:${_storeFor(c)}'), outline: true)),
             ]),
           ],
         ]));
@@ -355,7 +474,7 @@ class _ConciergeState extends ConsumerState<ConciergeScreen> {
           const SizedBox(height: 6),
           Tx('${c['spot']}', size: 16, w: w6),
           const SizedBox(height: 6),
-          Tx('The live menu, paid through Toast. ${l.signedIn ? 'You earn ${l.earnRate} ${l.pointsLabel == 'points' ? 'point' : l.pointsLabel} per \$1.' : ''}', size: 12, c: C.dim),
+          Tx('The live menu, paid through Toast. ${l.isMember ? 'You earn ${l.earnRate} ${l.pointsLabel == 'points' ? 'point' : l.pointsLabel} per \$1.' : ''}', size: 12, c: C.dim),
           const SizedBox(height: 10),
           _btn('Open the Menu', () => context.go(storeId == null ? '/order' : '/order?store=$storeId')),
         ]));
@@ -428,12 +547,14 @@ class _ConciergeState extends ConsumerState<ConciergeScreen> {
                 Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Tx('${p['place']}', size: 14, w: w6), Tx('${p['note']}', size: 12, c: C.dim)])),
               ]),
             ),
+          if (open) ..._choices(i, c),
           const SizedBox(height: 4),
-          if (open && first != null)
-            _btn(c['busy'] == true ? 'Booking…' : 'Book ${first.short.isEmpty ? first.name : first.short}', () {
+          if (open && first != null && c['pick'] == null)
+            _btn(c['busy'] == true ? 'Booking…' : 'Book ${first.short.isEmpty ? first.name : first.short}', c['busy'] == true || _booking.contains(i) ? () {} : () {
               final at = ce.parseClock('${c['at'] ?? '7:30 PM'}') ?? 19 * 60 + 30;
               final now = DateTime.now();
               _bookCard(i, {
+                ...c,
                 'store_id': first.storeId,
                 'spot': first.name,
                 'date': '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}',
@@ -442,16 +563,16 @@ class _ConciergeState extends ConsumerState<ConciergeScreen> {
               });
             })
           else if (!open)
-            Tx('Dinner booked · Saved to My Reservations.', size: 12, c: C.soft),
+            Tx(c['requested'] == true ? 'Dinner requested · OpenTable is confirming it.' : 'Dinner booked · Saved to My Reservations.', size: 12, c: C.soft),
         ]));
       case 'rewards':
         return _shell(Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          _lbl(l.signedIn ? '${l.tierName} Member' : 'The Cut'),
+          _lbl(l.isMember ? '${l.tierName} Member' : 'The Cut'),
           const SizedBox(height: 6),
-          Tx(l.signedIn ? '${pts(l.points)} ${l.pointsLabel}' : 'Earn ${l.earnRate} point for every \$1', size: 16, w: w6),
-          if (l.signedIn && l.pointsValueCents > 0) Tx('Worth ${cents(l.pointsValueCents)} at checkout', size: 12, c: C.dim),
+          Tx(l.isMember ? '${pts(l.points)} ${l.pointsLabel}' : 'Earn ${l.earnRate} point for every \$1', size: 16, w: w6),
+          if (l.isMember && l.pointsValueCents > 0) Tx('Worth ${cents(l.pointsValueCents)} at checkout', size: 12, c: C.dim),
           const SizedBox(height: 10),
-          _btn(l.signedIn ? 'See Rewards' : 'Join The Cut', () => context.go('/cut')),
+          _btn(l.isMember ? 'See Rewards' : 'Join The Cut', () => context.go('/cut')),
         ]));
       case 'offers':
         final offers = l.offers.where((o) => o['source'] != 'TOAST').toList();
@@ -478,27 +599,30 @@ class _ConciergeState extends ConsumerState<ConciergeScreen> {
           _btn('Open Wallet', () => context.push('/wallet')),
         ]));
       case 'manage':
+        final res = l.reservations.where((x) => x['id'] == c['id']).firstOrNull;
+        final confirm = c['confirm'] == true;
         return _shell(Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           _lbl(open ? 'Your Reservation' : 'Cancelled'),
           const SizedBox(height: 6),
           Tx('${c['spot']}', size: 16, w: w6),
           Tx('${c['line']}', size: 13, c: C.mute),
-          if (open && c['id'] != null) ...[
+          if (open && c['id'] != null && confirm) ...[
+            const SizedBox(height: 10),
+            Tx('Cancel your table at ${c['spot']}?${res != null && reservationCover(res).any ? ' ${reservationCover(res).policy.isNotEmpty ? reservationCover(res).policy : 'Your deposit is handled under the restaurant\'s cancellation policy.'}' : ''}', size: 13, c: C.soft, h: 1.45),
+            const SizedBox(height: 8),
+            Row(children: [
+              Expanded(child: _btn('Keep It', () => _followUp(i, {'confirm': false}, ''), outline: true)),
+              const SizedBox(width: 8),
+              Expanded(child: _btn(c['busy'] == true ? 'Cancelling…' : 'Yes, Cancel', c['busy'] == true ? () {} : () => _cancelCard(i, c))),
+            ]),
+          ] else if (open && c['id'] != null) ...[
             const SizedBox(height: 10),
             Row(children: [
-              Expanded(child: _btn('Change', () => context.go('/reserve'), outline: true)),
-              const SizedBox(width: 8),
               Expanded(
-                child: _btn(c['busy'] == true ? 'Cancelling…' : 'Cancel It', () async {
-                  _followUp(i, {'busy': true}, '');
-                  try {
-                    await ref.read(liveProvider.notifier).cancelReservation('${c['id']}');
-                    _followUp(i, {'open': false, 'busy': false}, 'Done. It\'s cancelled and OpenTable has been told.');
-                  } catch (e) {
-                    _followUp(i, {'busy': false}, QsrApiException.from(e).friendly);
-                  }
-                }),
+                child: _btn('Change', () => context.go(res != null && canChangeReservation(res) ? '/reserve?view=change:${c['id']}' : '/reserve'), outline: true),
               ),
+              const SizedBox(width: 8),
+              Expanded(child: _btn('Cancel It', () => _followUp(i, {'confirm': true}, ''))),
             ]),
           ],
         ]));

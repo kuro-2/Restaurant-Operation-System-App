@@ -91,6 +91,12 @@ reset role;
 select pg_temp.ok((:'salad')::jsonb ->> 'status' = 'FAILED_POS_HANDOFF', 'unmapped item → FAILED_POS_HANDOFF');
 
 \echo '--- 4. member checkout with reward + promo + secret menu'
+-- Member levels count earned points only (rewards_offers migration); the seed's 1,520 "migrated" points are an
+-- OPERATOR_ADJUST, which never lifts a level. Alex earns his way to Gold here, through the normal ledger.
+select app.loyalty_post(la.brand_id, la.id, null, 'BONUS', 1400, 0, 'Test: points earned up to Gold', null, 'test:alex:gold') ->> 'tier' as alex_tier
+  from loyalty_accounts la join customers c on c.id = la.customer_id and c.brand_id = la.brand_id
+ where c.auth_user_id = 'a0000000-0000-4000-8000-000000000010' and la.brand_id = 'b0000000-0000-4000-8000-000000000001' \gset
+select pg_temp.ok(:'alex_tier' = 'GOLD', 'earning 1,500 lifetime points lifts Alex to Gold');
 select pg_temp.as_user('a0000000-0000-4000-8000-000000000010');
 set local role authenticated;
 select public.my_profile('b0000000-0000-4000-8000-000000000001') as prof \gset
@@ -216,6 +222,36 @@ select pg_temp.ok((select bool_and(relforcerowsecurity) from pg_class c join pg_
   where n.nspname = 'public' and c.relkind = 'r'), 'FORCE RLS on every public table');
 select pg_temp.ok((select count(*) from pg_roles where rolname in ('qsr_app_user', 'qsr_webhook_ingestor', 'qsr_outbox_worker') and not rolbypassrls) = 3,
   'service roles are NOBYPASSRLS');
+select pg_temp.ok((select bool_and(c.relrowsecurity and c.relforcerowsecurity) from pg_class c join pg_namespace n on n.oid = c.relnamespace
+  where n.nspname = 'public' and c.relname in ('brand_app_config', 'brand_app_config_history', 'loyalty_vouchers', 'integration_connections',
+    'integration_secret_refs', 'integration_runs', 'toast_sim_catalogs', 'payment_checkout_sessions', 'reservations', 'ot_sim_tables',
+    'ot_sim_reservations', 'ot_sim_slot_locks', 'integration_sync_state', 'guest360_outbox')), 'integration, checkout, reservation and config tables FORCE RLS');
+-- worker roles only ever see the brand they set; nobody outside sees credentials, checkouts or bookings
+set local role qsr_app_user;
+select app.set_brand('b0000000-0000-4000-8000-000000000001') as worker_brand \gset
+select count(*) filter (where brand_id <> 'b0000000-0000-4000-8000-000000000001') as worker_other_brand,
+       count(*) as worker_own_brand from integration_connections \gset
+select count(*) filter (where brand_id <> 'b0000000-0000-4000-8000-000000000001') as worker_other_items,
+       count(*) as worker_items from catalog_items \gset
+select count(*) as worker_overlays from catalog_item_overlays \gset
+reset role;
+select set_config('app.current_brand_id', '', true);
+select pg_temp.as_anon('b0000000-0000-4000-8000-000000000003');
+set local role anon;
+select (select count(*) from integration_connections) + (select count(*) from integration_secret_refs) + (select count(*) from integration_runs)
+     + (select count(*) from payment_checkout_sessions) + (select count(*) from reservations) + (select count(*) from guest360_outbox)
+     + (select count(*) from toast_sim_catalogs) + (select count(*) from ot_sim_reservations) as anon_integration_rows \gset
+reset role;
+select pg_temp.as_user('a0000000-0000-4000-8000-000000000006');
+set local role authenticated;
+select (select count(*) from integration_connections where brand_id <> 'b0000000-0000-4000-8000-000000000002')
+     + (select count(*) from reservations where brand_id <> 'b0000000-0000-4000-8000-000000000002')
+     + (select count(*) from payment_checkout_sessions where brand_id <> 'b0000000-0000-4000-8000-000000000002') as bros_sees_other_integrations \gset
+reset role;
+select pg_temp.ok(:worker_other_brand = 0 and :worker_own_brand >= 0 and :worker_other_items = 0 and :worker_items >= 13 and :worker_overlays >= 0,
+  'worker role (after app.set_brand) reads its own brand''s menu and connections, nothing else');
+select pg_temp.ok(:anon_integration_rows = 0, 'anonymous callers see no connections, credentials, checkouts or bookings');
+select pg_temp.ok(:bros_sees_other_integrations = 0, 'Burger Bros owner sees no PCD connections, checkouts or bookings');
 
 \echo '--- 9. Toast loyalty contract'
 set local role service_role;
@@ -298,7 +334,9 @@ reset role;
 select pg_temp.ok(true, 'manager cannot switch on an offer HQ has not approved');
 
 \echo '--- 13. menu setup: one method per restaurant, manual editor, menu API, photos'
--- Burger Bros (demo) is on the manual menu; Pip's is on the POS API method.
+-- Burger Bros (demo) is on the manual menu; Pip's is on the POS API method. (The menu_setup migration switches
+-- Burger Bros only when the seed already exists; on a fresh build the seed comes after it, so set it here.)
+update brands set menu_source = 'MANUAL', menu_source_changed_at = now() where slug = 'burger-bros' and menu_source <> 'MANUAL';
 select pg_temp.as_user('a0000000-0000-4000-8000-000000000006');
 set local role authenticated;
 select public.op_menu_setup('c0000000-0000-4000-8000-000000000010') as bbsetup \gset
@@ -435,7 +473,7 @@ exception when others then if sqlerrm not like 'FORBIDDEN%' then raise; end if; 
 do $$ begin
   perform public.op_set_store_hours('c0000000-0000-4000-8000-000000000001', '[{"day":1,"opens":"22:00","closes":"09:00"}]');
   raise exception 'backwards hours accepted';
-exception when others then if sqlerrm not like 'Monday closes before it opens%' then raise; end if; end $$;
+exception when others then if sqlerrm not like 'Monday closes%' then raise; end if; end $$;  -- "before it opens" or, with late-night hours, "…the next morning"
 select public.op_set_store_hours('c0000000-0000-4000-8000-000000000001',
   (select jsonb_agg(jsonb_build_object('day', d, 'opens', '00:00', 'closes', '23:59')) from generate_series(0, 6) d)) as hrs \gset
 select public.op_team('c0000000-0000-4000-8000-000000000001') as team \gset

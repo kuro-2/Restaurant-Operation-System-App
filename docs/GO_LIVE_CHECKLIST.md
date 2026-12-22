@@ -8,8 +8,18 @@ Two apps, one backend (Supabase):
 | **PCD Kitchen** (restaurant app, `apps/operator_mobile`) | Brand HQ, managers, shift leads, kitchen, runners | Live: realtime orders, menu, stock, offers, rewards, refunds, team, reports, reservations, and **App studio**, where everything in both apps is set. |
 
 Toast, Toast hosted checkout, OpenTable and Nexora Guest 360 are built and run today in **Test mode**
-(a built-in simulator). Switching each one to Live needs only the provider's keys. See
-[INTEGRATIONS.md](INTEGRATIONS.md).
+(a built-in simulator). None of the live paths has run against a real Toast or OpenTable API yet.
+What each one needs beyond keys:
+
+| Connection | Real today (with keys) | Needs before Live |
+|---|---|---|
+| Toast menu read | Yes: Menus v2, metadata, Stock v1, discounts (standard read-only API). | Nothing extra. Time-of-day menu availability is not applied yet (database change). |
+| Toast order write | Code ready (validated payload, no duplicate tickets). | **Toast partner certification for Orders API write** — PCD's standard access is read-only. Dining option and "Other" payment GUIDs per restaurant. |
+| Toast hosted checkout | Adapter only (all paths and fields are settings). | **A real hosted-checkout contract**: Toast publishes none for third parties. Get it from Toast's partner team, or choose a payment provider whose page posts the payment back to Toast, then enter its paths and fields. Refund path too. |
+| Toast loyalty endpoint | Off (answers 503). | **Toast Loyalty partner program** certification; confirm how Toast signs these calls, then switch on with `loyalty_enabled`. |
+| OpenTable booking + sync | Code ready (slot lock with slot token, no duplicate bookings, full state map). | **OpenTable partner approval** for the Booking and Sync APIs, and the **real paths from OpenTable's partner docs** entered in Connections (in Live the guessed defaults are refused). |
+
+See [INTEGRATIONS.md](INTEGRATIONS.md).
 
 ---
 
@@ -18,9 +28,10 @@ Toast, Toast hosted checkout, OpenTable and Nexora Guest 360 are built and run t
 | What | Where it goes | Notes |
 |---|---|---|
 | **Supabase CLI sign-in** (account that owns the project) | Run `supabase login`, then `tools\deploy_functions.ps1` | One time. Deploys the 7 server functions that talk to Toast and OpenTable. |
-| **Toast partner API access**: client ID, secret, webhook secret; each restaurant's GUID | PCD Kitchen → App studio → Connections → Toast POS | Apply through Toast's partner program; each restaurant grants access. |
-| **Toast hosted checkout** keys | Connections → Toast hosted checkout | Toast is building it; the app is ready (orders only go ahead after Toast confirms the payment). |
-| **OpenTable partner API**: client ID and secret; each restaurant's RID | Connections → OpenTable | Choose the sync interval (2–4 minutes) per restaurant. |
+| **Toast partner API access**: client ID, secret, webhook secret; each restaurant's GUID | PCD Kitchen → App studio → Connections → Toast POS | Apply through Toast's partner program; each restaurant grants access. Reading menus works with standard access; **writing orders needs Toast's partner certification**. Webhook address: `…/functions/v1/toast-webhook?brand=<brand slug>` (the `?brand=` part is required). |
+| **Hosted checkout contract** (paths, fields, keys, webhook secret, refund path) | Connections → Toast hosted checkout | Toast publishes no hosted-checkout API for third parties: agree one with Toast's partner team or pick a payment provider that posts payments back to Toast. Until then, Live payments cannot start. |
+| **OpenTable partner API**: client ID and secret; each restaurant's RID; the API paths from OpenTable's partner docs | Connections → OpenTable | Choose the sync interval (2–4 minutes) per restaurant. In Live the paths must be entered (the built-in defaults are a guess). |
+| **Function secrets** (optional) | `supabase secrets set` | `TOAST_WEBHOOK_SECRET` only if the webhook secret is not stored on the Toast connection; `OT_AVAILABILITY_PER_IP_PER_MIN` / `OT_AVAILABILITY_PER_BRAND_PER_MIN` to change the availability rate limits (defaults 30 and 300). |
 | **Nexora**: `RESERVATIONS_INBOUND_TOKEN` set in Nexora, Snowflake migration run, Nexora store ID per restaurant | Nexora + Connections → Nexora Guest 360 | Nexora branch `feature/guest360-app-inbound` (in `D:\nexora_app`) must be merged and deployed first. |
 | **Address lookup (geocoder)** for delivery | Server setting | The delivery-zone check uses a demo lookup today. |
 | **Email sender** (Resend, Postmark or SendGrid) | Supabase → Auth → SMTP | Sign-up codes, password resets. Supabase's built-in email is rate-limited. Needs a domain you control. |
@@ -73,7 +84,9 @@ Toast, Toast hosted checkout, OpenTable and Nexora Guest 360 are built and run t
   dates, times, party sizes and follow-up questions, and knows hours, menus, offers and the guest's
   points. No AI key needed.
 - Toast read/write, hosted checkout flow, OpenTable read/write/sync, Guest 360 push: built and
-  tested in Test mode.
+  tested in Test mode. The Edge Functions have unit tests with a mocked Toast / OpenTable
+  (`deno test supabase/functions/`), including the real Prime 29 menu export when it is available
+  locally; no live call has been made yet.
 - Restaurant backend: roles and permissions, brand isolation, realtime board, rush controls, refunds,
   issue tickets, audit logs, automated database checks.
 - Android APKs for both apps, web versions on GitHub Pages.

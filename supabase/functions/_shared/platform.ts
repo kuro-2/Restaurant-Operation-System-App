@@ -1,5 +1,5 @@
 // Shared plumbing for the integration Edge Functions (toast-sync, toast-orders, toast-checkout,
-// opentable, opentable-sync).
+// toast-webhook, toast-loyalty, opentable, opentable-sync).
 //
 // Who may call:
 //   • the database (pg_net), sending x-internal-token: a random token kept in Supabase Vault
@@ -7,14 +7,10 @@
 //     copied into function secrets.
 //   • the apps, for the few read-only or self-checking actions (OpenTable availability, starting or
 //     checking a Toast checkout by its unguessable session reference).
+//   • Toast, for signed webhooks.
 // Credentials (Toast client id/secret, OpenTable client id/secret, webhook secrets) never leave the
 // database except to these functions, through integration_credentials (service role only).
-
-export const json = (status: number, body: unknown, extra: Record<string, string> = {}) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { "content-type": "application/json", ...cors, ...extra },
-  });
+import { type FetchOptions, httpFetch } from "./http.ts";
 
 export const cors = {
   "access-control-allow-origin": "*",
@@ -22,48 +18,108 @@ export const cors = {
   "access-control-allow-methods": "POST, OPTIONS",
 };
 
-const supabaseUrl = () => Deno.env.get("SUPABASE_URL")!;
-const serviceKey = () => Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+export const json = (status: number, body: unknown, extra: Record<string, string> = {}) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json", ...cors, ...extra },
+  });
 
-/** Call a database function with the service role. Throws with the database's message on failure. */
+// ---- environment (swappable in tests, which run without --allow-env) --------------------------------
+let envOverride: Record<string, string> | null = null;
+export function setEnv(values: Record<string, string> | null) {
+  envOverride = values;
+}
+export function env(key: string): string | undefined {
+  if (envOverride) return envOverride[key];
+  try {
+    return Deno.env.get(key);
+  } catch {
+    return undefined;
+  }
+}
+
+const supabaseUrl = () => env("SUPABASE_URL") ?? "";
+const serviceKey = () => env("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+const serviceHeaders = () => ({
+  apikey: serviceKey(),
+  authorization: `Bearer ${serviceKey()}`,
+  "content-type": "application/json",
+});
+
+/** A database error, with PostgREST's code (PGRST202 = function / argument list not found). */
+export class RpcError extends Error {
+  constructor(message: string, readonly code: string | null, readonly status: number) {
+    super(message);
+    this.name = "RpcError";
+  }
+}
+export const isMissingFunction = (e: unknown) =>
+  e instanceof RpcError && (e.code === "PGRST202" || /could not find the function/i.test(e.message));
+
+/** Call a database function with the service role. Throws RpcError with the database's message. */
 export async function rpc<T = unknown>(name: string, args: Record<string, unknown>): Promise<T> {
-  const r = await fetch(`${supabaseUrl()}/rest/v1/rpc/${name}`, {
+  const r = await globalThis.fetch(`${supabaseUrl()}/rest/v1/rpc/${name}`, {
     method: "POST",
-    headers: {
-      apikey: serviceKey(),
-      authorization: `Bearer ${serviceKey()}`,
-      "content-type": "application/json",
-    },
+    headers: serviceHeaders(),
     body: JSON.stringify(args),
   });
   const text = await r.text();
   if (!r.ok) {
-    let msg = text;
+    let msg = text, code: string | null = null;
     try {
-      msg = JSON.parse(text).message ?? text;
+      const b = JSON.parse(text);
+      msg = b.message ?? text;
+      code = b.code ?? null;
     } catch { /* keep text */ }
-    throw new Error(`${name}: ${msg}`);
+    throw new RpcError(`${name}: ${msg}`, code, r.status);
   }
   return (text ? JSON.parse(text) : null) as T;
 }
+
+/** Read rows with the service role (PostgREST query string, e.g. "id=eq.x&select=*"). */
+export async function selectRows<T = Record<string, unknown>>(table: string, query: string): Promise<T[]> {
+  const r = await globalThis.fetch(`${supabaseUrl()}/rest/v1/${table}?${query}`, { headers: serviceHeaders() });
+  if (!r.ok) throw new Error(`${table}: ${r.status} ${(await r.text()).slice(0, 200)}`);
+  const rows = await r.json();
+  return Array.isArray(rows) ? rows as T[] : [];
+}
+
+/**
+ * Update rows with the service role and return the rows that changed (PostgREST PATCH with
+ * Prefer: return=representation). The filter in `query` makes it a compare-and-set: no row back = the
+ * row no longer matched (someone else changed it first).
+ */
+export async function patchRows<T = Record<string, unknown>>(table: string, query: string, values: Record<string, unknown>): Promise<T[]> {
+  const r = await globalThis.fetch(`${supabaseUrl()}/rest/v1/${table}?${query}`, {
+    method: "PATCH",
+    headers: { ...serviceHeaders(), prefer: "return=representation" },
+    body: JSON.stringify(values),
+  });
+  if (!r.ok) throw new Error(`${table}: ${r.status} ${(await r.text()).slice(0, 200)}`);
+  const rows = await r.json().catch(() => []);
+  return Array.isArray(rows) ? rows as T[] : [];
+}
+
+export const eq = (v: string) => `eq.${encodeURIComponent(v)}`;
 
 /** True when the request came from our own database (pg_net). */
 export async function isInternal(req: Request): Promise<boolean> {
   const tok = req.headers.get("x-internal-token");
   if (!tok || tok.length < 32) return false;
   try {
-    return await rpc<boolean>("internal_token_ok", { p_token: tok });
+    return await rpc<boolean>("internal_token_ok", { p_token: tok }) === true;
   } catch {
     return false;
   }
 }
 
+export type Mode = "OFF" | "SIMULATED" | "SANDBOX" | "PRODUCTION";
 export type Connection = {
   id: string;
   brand_id: string;
   store_id: string | null;
   provider: string;
-  mode: "OFF" | "SIMULATED" | "SANDBOX" | "PRODUCTION";
+  mode: Mode;
   settings: Record<string, unknown>;
 };
 export type Credentials = {
@@ -79,7 +135,18 @@ export async function credentials(brandId: string, storeId: string | null, provi
     p_provider: provider,
   });
   if (!c?.connection?.id) throw new Error(`${provider} is not connected for this location.`);
+  c.secrets ??= {};
+  c.connection.settings ??= {};
   return c;
+}
+
+/** Same as credentials() but null when the provider is not connected (optional companions). */
+export async function maybeCredentials(brandId: string, storeId: string | null, provider: string): Promise<Credentials | null> {
+  try {
+    return await credentials(brandId, storeId, provider);
+  } catch {
+    return null;
+  }
 }
 
 export async function report(
@@ -107,29 +174,22 @@ export async function report(
 }
 
 export const str = (v: unknown, d = "") => (typeof v === "string" && v.length > 0 ? v : d);
-export const num = (v: unknown, d = 0) => (typeof v === "number" && Number.isFinite(v) ? v : Number(v ?? d) || d);
+export const num = (v: unknown, d = 0) => {
+  if (typeof v === "number") return Number.isFinite(v) ? v : d;
+  if (v === null || v === undefined || v === "") return d;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : d;
+};
+export const bool = (v: unknown): boolean | undefined =>
+  v === true || v === "true" ? true : v === false || v === "false" ? false : undefined;
+export const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** fetch with a timeout and one retry on network errors / 5xx / 429. */
-export async function fetchRetry(url: string, init: RequestInit, timeoutMs = 20000): Promise<Response> {
-  let last: unknown;
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const ctl = new AbortController();
-    const t = setTimeout(() => ctl.abort(), timeoutMs);
-    try {
-      const r = await fetch(url, { ...init, signal: ctl.signal });
-      if ((r.status >= 500 || r.status === 429) && attempt === 0) {
-        await new Promise((res) => setTimeout(res, 800));
-        continue;
-      }
-      return r;
-    } catch (e) {
-      last = e;
-      if (attempt === 0) await new Promise((res) => setTimeout(res, 800));
-    } finally {
-      clearTimeout(t);
-    }
-  }
-  throw last instanceof Error ? last : new Error("Network error");
+/**
+ * fetch with a timeout and the write-safe retry policy (see http.ts). Kept under its old name; a POST is
+ * no longer retried blindly.
+ */
+export function fetchRetry(url: string, init: RequestInit, timeoutMs = 20000, opts: Omit<FetchOptions, "timeoutMs"> = {}) {
+  return httpFetch(url, init, { ...opts, timeoutMs });
 }
 
 /** Read a value from an object by a dotted path ("data.checkout.url"). */
@@ -149,4 +209,19 @@ export function pickAny(obj: unknown, paths: string[]): unknown {
     if (v !== undefined && v !== null && v !== "") return v;
   }
   return undefined;
+}
+
+export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const isUuid = (v: unknown): v is string => typeof v === "string" && UUID_RE.test(v);
+
+/**
+ * Client IP for rate limits. Proxies APPEND the address they saw to X-Forwarded-For, so the left-most hop is
+ * whatever the caller chose to send and must not be trusted: a scraper sending a new value per request would
+ * get a fresh bucket every time. The right-most hop is the one Supabase's gateway appended (the address that
+ * actually connected). cf-connecting-ip / x-real-ip are set by the platform when there is no X-Forwarded-For.
+ */
+export function clientIp(req: Request): string {
+  const hops = (req.headers.get("x-forwarded-for") ?? "").split(",").map((h) => h.trim()).filter(Boolean);
+  if (hops.length) return hops[hops.length - 1];
+  return req.headers.get("cf-connecting-ip")?.trim() || req.headers.get("x-real-ip")?.trim() || "unknown";
 }

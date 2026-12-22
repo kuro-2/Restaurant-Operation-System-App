@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:math' as math;
+
 import 'package:api_contracts/api_contracts.dart';
 import 'package:brand_kit/brand_kit.dart';
 import 'package:design_tokens_kit/design_tokens_kit.dart';
@@ -11,9 +14,11 @@ import 'features/menu.dart';
 import 'features/more.dart';
 import 'features/orders.dart';
 import 'brand.dart';
+import 'kitchen.dart';
 import 'features/sign_in.dart';
 import 'features/team.dart';
 import 'pcd.dart';
+import 'roles.dart';
 import 'state.dart';
 import 'widgets.dart';
 
@@ -31,8 +36,10 @@ class RestaurantApp extends ConsumerStatefulWidget {
   ConsumerState<RestaurantApp> createState() => _RestaurantAppState();
 }
 
-/// Rebuilds the whole app when the brand's look changes (colours are compared by value, so a
-/// fresh tree is the reliable way to repaint every surface). Signed-in state lives in providers.
+/// Repaints the app when the brand's look changes. Only a real change to the branding (or
+/// light/dark) gives the app a fresh tree, because brand colours are live tokens that compare
+/// equal by name. Publishing features, content, offers or a menu never does: a kitchen tablet
+/// stays on the page it shows, and the page itself is kept in [workspacePageProvider].
 class _RestaurantAppState extends ConsumerState<RestaurantApp> with WidgetsBindingObserver {
   @override
   void initState() {
@@ -74,9 +81,8 @@ class _RestaurantAppState extends ConsumerState<RestaurantApp> with WidgetsBindi
     F.body = cfg.bodyFont;
     F.titleDot = cfg.titleDot;
     final tokens = kitchenTokens(cfg, dark: dark);
-    final look = '${cfg.version}|${cfg.raw['branding'].hashCode}|$dark';
     return MaterialApp(
-      key: ValueKey(look),
+      key: ValueKey(lookSignature(cfg.raw['branding'], dark: dark)),
       title: cfg.kitchenName,
       debugShowCheckedModeBanner: false,
       theme: pcdTheme(tokens),
@@ -85,6 +91,18 @@ class _RestaurantAppState extends ConsumerState<RestaurantApp> with WidgetsBindi
       home: const _Gate(),
     );
   }
+}
+
+/// A stable fingerprint of the brand look. Compares the branding by value (a Map's hashCode is
+/// per instance, so the old key changed on every config refresh) and ignores the config version.
+String lookSignature(Object? branding, {required bool dark}) {
+  String enc;
+  try {
+    enc = jsonEncode(branding);
+  } catch (_) {
+    enc = '$branding';
+  }
+  return '$enc|$dark';
 }
 
 /// Signed out → sign in. Signed in → memberships → store picker → workspace.
@@ -181,20 +199,47 @@ class Workspace extends ConsumerStatefulWidget {
   ConsumerState<Workspace> createState() => _WorkspaceState();
 }
 
-class _WorkspaceState extends ConsumerState<Workspace> {
-  int _tab = 0;
+/// One workspace page: its id, nav icon, label and the lowest role that can use it.
+typedef WorkspaceDest = ({String id, String icon, String label, String minRole, Widget page});
 
-  static const _pages = [HomeTab(), OrdersTab(), MenuTab(), CustomersTab(), MoreTab()];
-  static const _dest = [(Ic.grid, 'Home'), (Ic.receipt, 'Orders'), (Ic.menu, 'Menu'), (Ic.users, 'Guests'), (Ic.more, 'More')];
+/// The pages a role sees, by the server's ladder (a runner ranks with kitchen staff, so both get
+/// the Menu tab; a franchise owner sits between store manager and HQ). Nobody lands on an error page.
+List<WorkspaceDest> workspaceDestinations(StoreContext ctx) => [
+      (id: 'home', icon: Ic.grid, label: 'Home', minRole: 'CURBSIDE_RUNNER', page: const HomeTab()),
+      (id: 'orders', icon: Ic.receipt, label: 'Orders', minRole: 'CURBSIDE_RUNNER', page: const OrdersTab()),
+      (id: 'menu', icon: Ic.menu, label: 'Menu', minRole: Perm.viewMenu, page: const MenuTab()),
+      (id: 'guests', icon: Ic.users, label: 'Guests', minRole: 'CURBSIDE_RUNNER', page: const CustomersTab()),
+      (id: 'more', icon: Ic.more, label: 'More', minRole: 'CURBSIDE_RUNNER', page: const MoreTab()),
+    ].where((d) => ctx.atLeast(d.minRole)).toList();
+
+class _WorkspaceState extends ConsumerState<Workspace> {
+  final _board = BoardWatcher();
 
   @override
   Widget build(BuildContext context) {
     final ctx = ref.watch(storeContextProvider)!;
     useKitchenBrand(ctx.brandId);
     ref.watch(liveTickProvider); // keeps the realtime subscription alive while signed in
+    // New-order chime + buzz, wherever the tablet is in the app (muted from the Orders bar).
+    ref.listen<AsyncValue<List<Json>>>(activeOrdersProvider, (_, next) {
+      final list = next.value;
+      if (list == null) return;
+      final say = _board.see(list);
+      if (ref.read(chimeMutedProvider)) return;
+      final chime = ref.read(chimeProvider);
+      if (say.posFailure) {
+        chime.posFailure();
+      } else if (say.newOrder) {
+        chime.newOrder();
+      }
+    });
     final t = context.qsr;
     final failed = asInt(asJson(ref.watch(dashboardProvider).value?['counts'])['failed_pos']);
     final wide = MediaQuery.sizeOf(context).width >= 900;
+    final dest = workspaceDestinations(ctx);
+    final current = ref.watch(workspacePageProvider);
+    final index = math.max(0, dest.indexWhere((d) => d.id == current));
+    void go(int i) => ref.read(workspacePageProvider.notifier).go(dest[i].id);
     final body = Column(children: [
       if (ctx.training)
         Container(
@@ -209,24 +254,24 @@ class _WorkspaceState extends ConsumerState<Workspace> {
                 textAlign: TextAlign.center, style: ts(10.5, w: w6, ls: 1.5, c: C.white)),
           ),
         ),
-      Expanded(child: IndexedStack(index: _tab, children: _pages)),
+      Expanded(child: IndexedStack(index: index, children: [for (final d in dest) d.page])),
     ]);
     Widget icon(int i) {
-      final on = _tab == i;
-      final ic = Ic(_dest[i].$1, color: on ? t.ink : t.muted);
-      return i == 1 && failed > 0 ? Badge(label: Text('$failed'), child: ic) : ic;
+      final on = index == i;
+      final ic = Ic(dest[i].icon, color: on ? t.ink : t.muted);
+      return dest[i].id == 'orders' && failed > 0 ? Badge(label: Text('$failed'), child: ic) : ic;
     }
 
     if (wide) {
       return Scaffold(
         body: Row(children: [
           NavigationRail(
-            selectedIndex: _tab,
-            onDestinationSelected: (i) => setState(() => _tab = i),
+            selectedIndex: index,
+            onDestinationSelected: go,
             labelType: NavigationRailLabelType.all,
             leading: const Padding(padding: EdgeInsets.fromLTRB(0, 16, 0, 20), child: PcdMark(size: 44)),
             destinations: [
-              for (var i = 0; i < _dest.length; i++) NavigationRailDestination(icon: icon(i), label: Text(_dest[i].$2)),
+              for (var i = 0; i < dest.length; i++) NavigationRailDestination(icon: icon(i), label: Text(dest[i].label)),
             ],
           ),
           VerticalDivider(width: 1, color: t.line),
@@ -236,15 +281,16 @@ class _WorkspaceState extends ConsumerState<Workspace> {
     }
     return Scaffold(
       body: body,
-      bottomNavigationBar: _PcdNav(index: _tab, onTap: (i) => setState(() => _tab = i), icon: icon),
+      bottomNavigationBar: _PcdNav(index: index, labels: [for (final d in dest) d.label], onTap: go, icon: icon),
     );
   }
 }
 
 /// Bottom bar drawn like the customer app's: stroke icons, small labels, thin top rule.
 class _PcdNav extends StatelessWidget {
-  const _PcdNav({required this.index, required this.onTap, required this.icon});
+  const _PcdNav({required this.index, required this.labels, required this.onTap, required this.icon});
   final int index;
+  final List<String> labels;
   final ValueChanged<int> onTap;
   final Widget Function(int) icon;
   @override
@@ -255,12 +301,12 @@ class _PcdNav extends StatelessWidget {
       padding: EdgeInsets.fromLTRB(6, 10, 6, bottom > 0 ? bottom + 4 : 12),
       decoration: BoxDecoration(color: t.brightness == Brightness.dark ? C.nav : t.surface, border: Border(top: BorderSide(color: t.line))),
       child: Row(children: [
-        for (var i = 0; i < _WorkspaceState._dest.length; i++)
+        for (var i = 0; i < labels.length; i++)
           Expanded(
             child: Semantics(
               button: true,
               selected: index == i,
-              label: _WorkspaceState._dest[i].$2,
+              label: labels[i],
               excludeSemantics: true,
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
@@ -272,9 +318,13 @@ class _PcdNav extends StatelessWidget {
                     child: Column(mainAxisSize: MainAxisSize.min, children: [
                       icon(i),
                       const SizedBox(height: 4),
-                      Text(_WorkspaceState._dest[i].$2, style: ts(11, w: index == i ? w6 : w4, c: index == i ? t.ink : t.muted)),
+                      Text(labels[i], style: ts(11, w: index == i ? w6 : w4, c: index == i ? t.ink : t.muted)),
                       const SizedBox(height: 3),
-                      AnimatedOpacity(opacity: index == i ? 1 : 0, duration: const Duration(milliseconds: 180), child: const Dot(size: 4)),
+                      AnimatedOpacity(
+                        opacity: index == i ? 1 : 0,
+                        duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 180),
+                        child: const Dot(size: 4),
+                      ),
                     ]),
                   ),
                 ),

@@ -312,3 +312,9 @@ on conflict do nothing;
 insert into gift_card_ledger_entries (brand_id, gift_card_id, entry_type, amount_delta_cents, balance_after_cents, idempotency_key)
 values ('b0000000-0000-4000-8000-000000000001', '80000000-0000-4000-8000-000000000001', 'ISSUE', 2500, 2500, 'seed:gc:4242')
 on conflict do nothing;
+
+-- ---------- PCD demo: one invitation to The Cut (sign up as rachel@pcd.test, code CUT2026) ----------
+insert into member_invitations (brand_id, email, code_hash, name, expires_at)
+select 'b0000000-0000-4000-8000-000000000003', 'rachel@pcd.test', app.member_code_hash('CUT2026'), 'Rachel', now() + interval '365 days'
+ where exists (select 1 from brands where id = 'b0000000-0000-4000-8000-000000000003')
+on conflict (brand_id, code_hash) do nothing;
