@@ -57,5 +57,35 @@ Deno.test("toast-webhook: event routing", () => {
   assertEquals(webhookAction({ eventCategory: "menus", eventType: "menus_updated" }), "menu");
   assertEquals(webhookAction({ eventCategory: "stock" }), "stock");
   assertEquals(webhookAction({ eventCategory: "orders" }), "none");
-  assertEquals(sanitizeEvent({ restaurantGuid: "4eb08932-ef41-42e3-8d46-66bb70826083" }).restaurantGuid, "4eb08932-ef41-42e3-8d46-66bb70826083");
+  assertEquals(sanitizeEvent({ restaurantGuid: "7a1e2b3c-0000-4abc-8def-000000000029" }).restaurantGuid, "7a1e2b3c-0000-4abc-8def-000000000029");
+});
+
+Deno.test("toast-webhook: a stock event updates sold-outs only (toast_ingest_stock with the event's rows)", async () => {
+  const ingested: any[] = [];
+  const stock: any[] = [];
+  const RG = "7a1e2b3c-0000-4abc-8def-000000000029";
+  const f = installFetch([
+    rpcRoute("toast_ingest_stock", (a) => {
+      stock.push(a);
+      return { ok: true };
+    }),
+    rpcRoute("toast_ingest_menu", () => {
+      throw new Error("a stock event must not re-read the menu");
+    }),
+    (c) => /\/rest\/v1\/stores\?/.test(c.url) ? jsonRes(200, [{ id: "s1" }]) : undefined,
+    ...routes(ingested),
+  ]);
+  try {
+    const res = await handler(await signed("https://fn.test/toast-webhook?brand=pcd", {
+      guid: "e2",
+      eventCategory: "stock",
+      restaurantGuid: RG,
+      details: [{ guid: "i-86", multiLocationId: "ml-86", status: "OUT_OF_STOCK", quantity: null }],
+    }));
+    assertEquals((await res.json()).action, "stock");
+    for (let i = 0; i < 20 && stock.length === 0; i++) await new Promise((r) => setTimeout(r, 5));
+    assertEquals(stock, [{ p_store_id: "s1", p_inventory: [{ guid: "i-86", status: "OUT_OF_STOCK", quantity: 0, multiLocationId: "ml-86" }], p_full: false }]);
+  } finally {
+    f.restore();
+  }
 });

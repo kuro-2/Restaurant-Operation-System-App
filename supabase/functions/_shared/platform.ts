@@ -84,6 +84,22 @@ export async function selectRows<T = Record<string, unknown>>(table: string, que
   return Array.isArray(rows) ? rows as T[] : [];
 }
 
+/**
+ * Update rows with the service role and return the rows that changed (PostgREST PATCH with
+ * Prefer: return=representation). The filter in `query` makes it a compare-and-set: no row back = the
+ * row no longer matched (someone else changed it first).
+ */
+export async function patchRows<T = Record<string, unknown>>(table: string, query: string, values: Record<string, unknown>): Promise<T[]> {
+  const r = await globalThis.fetch(`${supabaseUrl()}/rest/v1/${table}?${query}`, {
+    method: "PATCH",
+    headers: { ...serviceHeaders(), prefer: "return=representation" },
+    body: JSON.stringify(values),
+  });
+  if (!r.ok) throw new Error(`${table}: ${r.status} ${(await r.text()).slice(0, 200)}`);
+  const rows = await r.json().catch(() => []);
+  return Array.isArray(rows) ? rows as T[] : [];
+}
+
 export const eq = (v: string) => `eq.${encodeURIComponent(v)}`;
 
 /** True when the request came from our own database (pg_net). */
@@ -198,9 +214,14 @@ export function pickAny(obj: unknown, paths: string[]): unknown {
 export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const isUuid = (v: unknown): v is string => typeof v === "string" && UUID_RE.test(v);
 
-/** Client IP as seen by the Supabase edge (first x-forwarded-for hop). */
+/**
+ * Client IP for rate limits. Proxies APPEND the address they saw to X-Forwarded-For, so the left-most hop is
+ * whatever the caller chose to send and must not be trusted: a scraper sending a new value per request would
+ * get a fresh bucket every time. The right-most hop is the one Supabase's gateway appended (the address that
+ * actually connected). cf-connecting-ip / x-real-ip are set by the platform when there is no X-Forwarded-For.
+ */
 export function clientIp(req: Request): string {
-  const xff = req.headers.get("x-forwarded-for");
-  if (xff) return xff.split(",")[0].trim();
-  return req.headers.get("cf-connecting-ip") ?? req.headers.get("x-real-ip") ?? "unknown";
+  const hops = (req.headers.get("x-forwarded-for") ?? "").split(",").map((h) => h.trim()).filter(Boolean);
+  if (hops.length) return hops[hops.length - 1];
+  return req.headers.get("cf-connecting-ip")?.trim() || req.headers.get("x-real-ip")?.trim() || "unknown";
 }

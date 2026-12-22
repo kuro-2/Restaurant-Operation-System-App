@@ -71,7 +71,7 @@ export function creds(provider: string, settings: Record<string, unknown> = {}, 
   return {
     connection: { id: `conn-${provider}`, brand_id: "b1", store_id: null, provider, mode: "SANDBOX", settings, ...(extra.connection as object ?? {}) },
     secrets: { client_id: "cid", client_secret: "csec", ...(extra.secrets as object ?? {}) },
-    store: { id: "s1", name: "Prime 29", timezone: "America/Detroit", toast_restaurant_guid: "4eb08932-ef41-42e3-8d46-66bb70826083" },
+    store: { id: "s1", name: "Prime 29", timezone: "America/Detroit", toast_restaurant_guid: "7a1e2b3c-0000-4abc-8def-000000000029" },
   };
 }
 

@@ -135,3 +135,27 @@ Deno.test("rate limiter: per key, sliding over the window", () => {
   t = 200_000;
   assert(l.hit("ip:1", lim).ok && l.hit("ip:1", lim).ok && l.hit("ip:1", lim).ok);
 });
+
+Deno.test("F8: partner_reference (our reservation id) is carried by normalizeReservation and wins the match", () => {
+  const OURS = "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA";
+  const n = normalizeReservation({
+    reservation_id: "ot-1",
+    partner_reference: OURS,
+    state: "Booked",
+    party_size: 4,
+    date_time_utc: "2027-01-05T17:00:00Z",
+    guest: { first_name: "Someone", last_name: "Else" },
+  }, "America/Detroit")!;
+  assertEquals(n.partner_reference, OURS.toLowerCase());
+  assertEquals(n.partnerReference, OURS.toLowerCase());
+  // camelCase from the API, and a reference that is not one of our ids is ignored
+  assertEquals(normalizeReservation({ id: "x", partnerReference: OURS, date_time_utc: "2027-01-05T17:00:00Z" }, "UTC")!.partner_reference, OURS.toLowerCase());
+  assertEquals(
+    normalizeReservation({ id: "x", partner_reference: "other-partner-77", date_time_utc: "2027-01-05T17:00:00Z" }, "UTC")!.partner_reference,
+    undefined,
+  );
+  // our id matches even though the name differs; another reservation id never matches, even with the same guest
+  const r = { id: OURS.toLowerCase(), start_at: "2027-01-05T17:00:00Z", party_size: 4, first_name: "Rachel", last_name: "Moore" };
+  assertEquals(matchesReservation(n, r), true);
+  assertEquals(matchesReservation(n, { ...r, id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", first_name: "Someone", last_name: "Else" }), false);
+});

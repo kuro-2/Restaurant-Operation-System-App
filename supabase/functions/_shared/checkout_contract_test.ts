@@ -68,13 +68,14 @@ Deno.test("webhook reference: configured field first, defaults otherwise", () =>
   assertEquals(webhookReference({ reference_field: "data.ref" }, { data: { ref: "cs_2" } }), "cs_2");
 });
 
-Deno.test("refunds: path, request body, one reference per session + amount, verdicts", () => {
+Deno.test("refunds: path, request body, one reference per database refund, verdicts", () => {
   assertEquals(refundPath({}, row), "/checkout/v1/sessions/prov-1/refunds");
   assertEquals(refundPath({ refund_path: "/payments/{payment}/refund" }, row), "/payments/pay-1/refund");
-  const ref = refundReference(row.session_ref, 1500);
-  assertEquals(ref, "rf_0123456789abcdef0123456789abcdef_1500");
+  const ref = refundReference("6F1C2D3E-0000-4000-8000-00000000AB12");
+  assertEquals(ref, "rf_6f1c2d3e00004000800000000000ab12");
   const b = refundRequest(row, 1500, "OpenTable could not book the table", ref);
-  assertEquals([b.amount, b.amountInCents, b.externalReference, b.paymentGuid], [15, 1500, ref, "pay-1"]);
+  assertEquals([b.amount, b.amountInCents, b.externalReference, b.paymentGuid, b.currency], [15, 1500, ref, "pay-1", "USD"]);
+  assertEquals(refundRequest(row, 1500, "x", ref, "CAD").currency, "CAD");
   assertEquals(parseRefund({}, 200, { status: "SUCCEEDED", id: "rf9" }), { state: "REFUNDED", refund_id: "rf9", raw_status: "SUCCEEDED" });
   assertEquals(parseRefund({}, 202, {}).state, "PENDING");
   assertEquals(parseRefund({}, 200, { status: "DECLINED" }).state, "FAILED");

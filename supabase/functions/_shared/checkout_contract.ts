@@ -115,8 +115,13 @@ export type Verdict = {
   /** amount as the provider reported it (may include a tip added on the page) */
   total_cents?: number;
   tip_cents?: number;
-  /** total minus tip: what is compared with the session amount */
+  /**
+   * F1: the amount charged EXCLUDING the tip (total minus tip): what is compared with the session amount.
+   * The tip is never inside it; it travels separately as tip_cents.
+   */
   amount_cents?: number;
+  /** everything the card was charged: amount + tip (+ any surcharge). What a full refund may return. */
+  charged_cents?: number;
   payment_id?: string;
   card?: { brand?: string; last4?: string; label?: string };
   reason?: string;
@@ -144,6 +149,7 @@ export function parseStatus(s: Settings, body: unknown): Verdict {
     total_cents: total,
     tip_cents: tip,
     amount_cents: base,
+    charged_cents: total === undefined ? undefined : includesTip ? total : total + (tip ?? 0),
     payment_id: str(pickAny(body, paths(s.payment_id_field, ["paymentGuid", "payment.guid", "paymentId", "data.paymentGuid"]))) || undefined,
     card: brand || last4 ? { brand: brand || "Card", last4, label: `${brand || "Card"}${last4 ? ` ···· ${last4}` : ""}` } : undefined,
     reason: str(pickAny(body, ["failureReason", "reason", "message", "error.message"])) || (failed.includes(status) ? status : undefined),
@@ -176,10 +182,10 @@ export function checkAmount(s: Settings, v: Verdict, expectedCents: number): Amo
 
 // ---- refunds ------------------------------------------------------------------------------------------
 
-/** Our refund reference: one per session and amount, so a repeat asks for the same refund. */
-export const refundReference = (sessionRef: string, amountCents: number) => `rf_${sessionRef.replace(/^cs_/, "")}_${amountCents}`;
+/** Our refund reference: one per database refund row, so a repeat call asks for the same refund. */
+export const refundReference = (refundId: string) => `rf_${refundId.replace(/-/g, "").toLowerCase()}`;
 
-export function refundRequest(row: SessionRow, amountCents: number, reason: string, refundRef: string) {
+export function refundRequest(row: SessionRow, amountCents: number, reason: string, refundRef: string, currency = "USD") {
   return {
     externalReference: refundRef,
     sessionReference: row.session_ref,
@@ -187,7 +193,7 @@ export function refundRequest(row: SessionRow, amountCents: number, reason: stri
     paymentGuid: row.provider_payment_id || undefined,
     amount: Math.round(amountCents) / 100,
     amountInCents: Math.round(amountCents),
-    currency: "USD",
+    currency,
     reason: reason.slice(0, 200),
   };
 }

@@ -1,13 +1,15 @@
 // Toast webhook ingress.  POST /functions/v1/toast-webhook?brand=<brand_slug>
 // Size cap (2 MB, before reading), Base64 HMAC-SHA256 signature, ±5 min drift, then the event is stored
 // idempotently (ingest_toast_webhook, unique brand + event guid) and Toast gets a fast 2xx.
-// Menu and stock events then refresh that restaurant's menu in the background (same code as toast-sync;
-// the metadata / stock check keeps it cheap). Order events are stored for the kitchen's history.
+// Then, in the background (same code as toast-sync): a menu event re-reads that restaurant's menu
+// (toast_ingest_menu); a stock event updates sold-outs only (toast_ingest_stock) — with the rows the event
+// carries when it has them, else by reading the whole Stock API inventory. Order events are stored for the
+// kitchen's history.
 //
 // Secret: the brand's TOAST connection secret 'webhook_secret' (Vault, set in Integrations → Toast);
 // the TOAST_WEBHOOK_SECRET function secret is used only when the connection has none.
 import { env, isUuid, json, maybeCredentials, rpc, selectRows, eq, str } from "../_shared/platform.ts";
-import { syncMenu } from "../_shared/toast_menu_sync.ts";
+import { syncMenu, syncStock } from "../_shared/toast_menu_sync.ts";
 import { MAX_PAYLOAD_BYTES, verifyToastWebhook } from "../_shared/toast_signature.ts";
 
 type Obj = Record<string, unknown>;
@@ -95,7 +97,9 @@ export async function handler(req: Request): Promise<Response> {
         "stores",
         `brand_id=${eq(brandId)}&toast_restaurant_guid=${eq(String(clean.restaurantGuid))}&select=id`,
       );
-      if (store) await syncMenu(brandId, store.id, { force: action === "menu" });
+      if (!store) return;
+      if (action === "menu") await syncMenu(brandId, store.id, { force: true });
+      else await syncStock(brandId, store.id, { inventory: clean.details ?? null });
     })());
   }
   return json(200, { ...result, action });

@@ -1,12 +1,22 @@
 // opentable: READ availability and WRITE bookings / changes to OpenTable.
 //   { action: "availability", brand_id, store_id, date: "YYYY-MM-DD", party_size }   (app; public, rate-limited)
-//   { action: "lock",   reservation_id, brand_id, store_id }                          (database) slot lock only
-//   { action: "book",   reservation_id, brand_id, store_id, reservation_token? }      (database)
+//   { action: "lock",   reservation_id, brand_id, store_id, slot_token? }             (database) slot lock only
+//   { action: "book",   reservation_id, brand_id, store_id, slot_token?, reservation_token?, staff_booking? } (database)
 //   { action: "cancel" | "update", reservation_id, brand_id, store_id }               (database)
 //
 // Booking = slot lock (carrying the availability slot token) + reservation, as OpenTable's Booking API
-// requires. Only a reservation still REQUESTED is booked (a guest who cancelled meanwhile is not booked
-// back in). Neither POST is retried blindly: an unanswered reservation is looked up in the Sync API before
+// requires. A covered booking (deposit / cover charge / ticket) is locked BEFORE the guest pays: "lock"
+// reports opentable_lock_result(p_reservation_id, p_ok, p_token, p_expires_at, p_error); the database keeps
+// the lock token in reservations.ot_slot_token and caps the checkout to the lock's expiry. After payment,
+// "book" sends that token (reservation_token in the body, else reservations.ot_slot_token); without one, or
+// when OpenTable refuses an expired token, it locks afresh (slot_token from availability) and books once.
+// Only a reservation still REQUESTED is booked (a guest who cancelled meanwhile is not booked
+// back in) — except a staff booking: a walk-in or phone booking made in PCD Kitchen / Nexora while OpenTable
+// is live is SEATED or CONFIRMED locally at once, and the database sends it with staff_booking=true so the
+// table also exists on OpenTable (F6). For those the exact availability slot is not required (a walk-in sits
+// down at 19:07, not on a 15-minute slot): the lock is taken for the booking's own time and OpenTable decides.
+// Every POST carries partner_reference = our reservation id, and sync carries it back (F8), so a booking whose
+// answer was lost is recognised by id, never re-created. Neither POST is retried blindly: an unanswered reservation is looked up in the Sync API before
 // anything is reported, so a deposit is never kept for a table that was not booked, nor a table booked twice.
 // Restaurant floor states (arrived, seated, finished, no-show) and table moves are NOT written to OpenTable:
 // the partner Booking API is guest-side; the floor lives in OpenTable GuestCenter and comes back by sync.
@@ -36,7 +46,6 @@ import {
   eq,
   errText,
   isInternal,
-  isMissingFunction,
   isUuid,
   json,
   num,
@@ -120,11 +129,20 @@ async function availability(req: Request, body: Res): Promise<Response> {
   }
 }
 
-/** Lock the reservation's slot with OpenTable's slot token. */
-async function lockSlot(c: Credentials, r: Res, tz: string, given?: string): Promise<{ token: string; expiresAt?: string }> {
+/**
+ * Lock the reservation's slot. `slotToken` is OpenTable's availability slot token (the app's slot.token);
+ * without it the slot is looked up again. Returns the lock's reservation token.
+ */
+async function lockSlot(
+  c: Credentials,
+  r: Res,
+  tz: string,
+  slotTokenGiven?: string,
+  opts: { anyTime?: boolean } = {},
+): Promise<{ token: string; expiresAt?: string }> {
   const startUtc = new Date(String(r.start_at)).toISOString();
   const party = Number(r.party_size);
-  let slotToken = given || str(r.ot_slot_token);
+  let slotToken = slotTokenGiven ?? "";
   if (!slotToken) {
     const date = utcToLocal(startUtc, tz).slice(0, 10);
     const q = new URLSearchParams({
@@ -136,8 +154,8 @@ async function lockSlot(c: Credentials, r: Res, tz: string, given?: string): Pro
     const a = await otFetch(c, `${otPath(c, "availability_path")}?${q}`);
     if (a.status !== 200) throw new Error(otCallError(c, "availability_path", a.status, a.body));
     const slot = normalizeSlots(a.body, tz).find((x) => x.start_at === startUtc && x.available && utcToLocal(x.start_at, tz).startsWith(date));
-    if (!slot) throw new Error("That time is no longer available. Please pick another.");
-    slotToken = slot.token ?? "";
+    if (!slot && !opts.anyTime) throw new Error("That time is no longer available. Please pick another.");
+    slotToken = slot?.token ?? "";
   }
   const body: Res = { party_size: party, date_time: utcToLocal(startUtc, tz), reservation_attribute: "default" };
   if (slotToken) body.slot_hash = slotToken;
@@ -170,11 +188,11 @@ async function findBooking(c: Credentials, r: Res, tz: string): Promise<Res | nu
   if (s.status !== 200) return null;
   const b = s.body as Res;
   const items = (Array.isArray(b) ? b : (b?.items ?? b?.reservations ?? b?.data ?? [])) as Res[];
-  for (const x of items) {
-    const n = normalizeReservation(x, tz);
-    if (n && n.state !== "Cancelled" && matchesReservation(n, r)) return { ...x, _normalized: n };
-  }
-  return null;
+  const mine = (n: Res) => !!n.partner_reference && String(n.partner_reference) === String(r.id).toLowerCase();
+  const all = items.map((x) => ({ x, n: normalizeReservation(x, tz) })).filter((e) => e.n && e.n.state !== "Cancelled");
+  // our own id echoed back (partner_reference) first; the time/party/guest match only for records without one
+  const hit = all.find((e) => mine(e.n!)) ?? all.find((e) => matchesReservation(e.n!, r));
+  return hit ? { ...hit.x, _normalized: hit.n } : null;
 }
 
 async function bookingResult(r: Res, ok: boolean, otId: string | null, confirmation: string | null, error: string | null, raw: Res = {}) {
@@ -188,13 +206,13 @@ async function bookingResult(r: Res, ok: boolean, otId: string | null, confirmat
   });
 }
 
-async function book(c: Credentials, r: Res, tz: string, given: Res): Promise<Response> {
-  if (r.status !== "REQUESTED") return json(200, { ok: true, skipped: `reservation is ${String(r.status).toLowerCase()}` });
-  if (str(r.ot_reservation_id)) return json(200, { ok: true, skipped: "already on OpenTable" });
-  const reservationToken = str(given.reservation_token) || (await lockSlot(c, r, tz, str(given.slot_token))).token;
+type Post = { body: Res | null; uncertain: string; refused?: { status: number; body: unknown } };
+
+/** One reservation POST. A definite refusal is returned (not thrown) so an expired lock can be renewed once. */
+async function postBooking(c: Credentials, r: Res, token: string): Promise<Post> {
   const phone = String(r.phone_10d ?? "");
   const payload = {
-    reservation_token: reservationToken,
+    reservation_token: token,
     first_name: r.first_name || "Guest",
     last_name: r.last_name || "-",
     email_address: r.email ?? undefined,
@@ -203,24 +221,78 @@ async function book(c: Credentials, r: Res, tz: string, given: Res): Promise<Res
     origin: "pcd-app",
     partner_reference: r.id,
   };
-  let bb: Res | null = null;
-  let uncertain = "";
   try {
     const res = await otFetch(c, otPath(c, "book_path"), {
       method: "POST",
       headers: { "Idempotency-Key": String(r.id) },
       body: JSON.stringify(payload),
     });
-    if (res.status >= 500 || res.status === 408) uncertain = `OpenTable answered ${res.status}`;
-    else if (res.status < 200 || res.status >= 300) throw new Error(otCallError(c, "book_path", res.status, res.body));
-    else bb = (res.body ?? {}) as Res;
+    if (res.status >= 500 || res.status === 408) return { body: null, uncertain: `OpenTable answered ${res.status}` };
+    if (res.status < 200 || res.status >= 300) return { body: null, uncertain: "", refused: { status: res.status, body: res.body } };
+    return { body: (res.body ?? {}) as Res, uncertain: "" };
   } catch (e) {
     if (!isUncertain(e)) throw e;
-    uncertain = errText(e);
+    return { body: null, uncertain: errText(e) };
   }
+}
+
+/** C2: opentable_lock_result(p_reservation_id, p_ok, p_token, p_expires_at, p_error) — service_role only. */
+async function lockResult(r: Res, ok: boolean, token: string | null, expiresAt: string | null, error: string | null) {
+  return await rpc("opentable_lock_result", {
+    p_reservation_id: r.id,
+    p_ok: ok,
+    p_token: token,
+    p_expires_at: expiresAt,
+    p_error: error,
+  });
+}
+
+/**
+ * Which tokens to book with (migration 20261222000400). reservations.ot_slot_token is the availability slot
+ * token until opentable_lock_result replaces it with the lock's reservation token (ot_locked_at set);
+ * ot_avail_token always keeps the availability slot token. The database also sends both in the body.
+ */
+export function bookingTokens(r: Res, given: Res): { held: string; slot: string } {
+  const locked = !!str(r.ot_locked_at);
+  const lockLive = locked && !(str(r.ot_lock_expires_at) && Date.parse(String(r.ot_lock_expires_at)) <= Date.now());
+  return {
+    held: str(given.reservation_token) || (lockLive ? str(r.ot_slot_token) : ""),
+    slot: str(given.slot_token) || str(r.ot_avail_token) || (locked ? "" : str(r.ot_slot_token)),
+  };
+}
+
+/** Statuses a staff walk-in / phone booking may have when it is sent to OpenTable (F6). */
+export const STAFF_BOOKING_STATES = ["SEATED", "CONFIRMED"];
+
+/** May "book" send this reservation to OpenTable? REQUESTED always; SEATED / CONFIRMED only as a staff booking. */
+export function bookable(r: Res, staffBooking: boolean): boolean {
+  const st = String(r.status ?? "");
+  return st === "REQUESTED" || (staffBooking && STAFF_BOOKING_STATES.includes(st));
+}
+
+async function book(c: Credentials, r: Res, tz: string, given: Res): Promise<Response> {
+  const staff = given.staff_booking === true;
+  if (!bookable(r, staff)) return json(200, { ok: true, skipped: `reservation is ${String(r.status).toLowerCase()}` });
+  if (str(r.ot_reservation_id)) return json(200, { ok: true, skipped: "already on OpenTable" });
+  // the lock taken before payment (C2), else a fresh one with the availability slot token
+  const { held, slot } = bookingTokens(r, given);
+  const freshLock = async () => (await lockSlot(c, r, tz, slot, { anyTime: staff })).token;
+  let post = await postBooking(c, r, held || await freshLock());
+  if (post.refused && held && [404, 409, 410, 422].includes(post.refused.status)) {
+    // the held lock expired or was released. A 409 could also mean "already booked": look first, and only
+    // when the booking is not on OpenTable take one fresh lock and POST once more.
+    const found = await findBooking(c, r, tz).catch(() => null);
+    post = found ? { body: found, uncertain: "" } : await postBooking(c, r, await freshLock());
+  }
+  if (post.refused) {
+    throw new Error(post.refused.status === 409 || post.refused.status === 410
+      ? "That time was just taken. Please pick another."
+      : otCallError(c, "book_path", post.refused.status, post.refused.body));
+  }
+  let bb = post.body;
   if (!bb) {
     const found = await findBooking(c, r, tz).catch(() => null);
-    if (!found) throw new Error(`${uncertain}. The booking is not on OpenTable.`);
+    if (!found) throw new Error(`${post.uncertain}. The booking is not on OpenTable.`);
     bb = found;
   }
   const confirmation = str(bb.confirmation_number) || str(bb.confirmationNumber);
@@ -232,10 +304,10 @@ async function book(c: Credentials, r: Res, tz: string, given: Res): Promise<Res
     if (confirmation || otId) {
       await otFetch(c, otPath(c, "reservation_path", undefined, { confirmation: confirmation || otId }), { method: "DELETE" }).catch(() => null);
     }
-    await bookingResult(r, false, otId, confirmation || null, "Cancelled by the guest while booking; released on OpenTable.", { opentable: bb });
+    await bookingResult(r, false, otId, confirmation || null, "Cancelled by the guest while booking; released on OpenTable.", { opentable: bb, staff_booking: staff || undefined });
     return json(200, { ok: true, released: true });
   }
-  const out = await bookingResult(r, true, otId, confirmation || otId, null, { opentable: bb });
+  const out = await bookingResult(r, true, otId, confirmation || otId, null, { opentable: bb, staff_booking: staff || undefined });
   return json(200, { ok: true, reservation: out });
 }
 
@@ -284,13 +356,12 @@ export async function handler(req: Request): Promise<Response> {
     const c = await credentials(brand_id, store_id, "OPENTABLE");
     const tz = c.store?.timezone ?? "America/Detroit";
     if (action === "lock") {
-      const l = await lockSlot(c, r, tz, str(body.slot_token));
-      try {
-        await rpc("opentable_lock_result", { p_reservation_id: r.id, p_ok: true, p_token: l.token, p_expires_at: l.expiresAt ?? null, p_error: null });
-      } catch (e) {
-        if (!isMissingFunction(e)) throw e;
+      if (!["PENDING_PAYMENT", "REQUESTED"].includes(String(r.status))) {
+        return json(200, { ok: true, skipped: `reservation is ${String(r.status).toLowerCase()}` });
       }
-      return json(200, { ok: true, reservation_token: l.token, expires_at: l.expiresAt ?? null });
+      const l = await lockSlot(c, r, tz, str(body.slot_token) || bookingTokens(r, {}).slot);
+      const out = await lockResult(r, true, l.token, l.expiresAt ?? null, null);
+      return json(200, { ok: true, reservation_token: l.token, expires_at: l.expiresAt ?? null, reservation: out });
     }
     if (action === "book") return await book(c, r, tz, body);
     if (action === "cancel" || action === "update") return await change(c, r, tz, action, brand_id, store_id);
@@ -298,9 +369,10 @@ export async function handler(req: Request): Promise<Response> {
   } catch (e) {
     const msg = errText(e);
     if (action === "book") {
-      await bookingResult(r, false, null, null, msg).catch(() => {});
+      // a staff booking that OpenTable refused stays seated / confirmed here: p_raw.staff_booking tells the database
+      await bookingResult(r, false, null, null, msg, body.staff_booking === true ? { staff_booking: true } : {}).catch(() => {});
     } else if (action === "lock") {
-      await rpc("opentable_lock_result", { p_reservation_id: r.id, p_ok: false, p_token: null, p_expires_at: null, p_error: msg }).catch(() => {});
+      await lockResult(r, false, null, null, msg).catch(() => {});
     } else {
       await report(brand_id, store_id, "OPENTABLE", action.toUpperCase() || "WRITE", false, msg, { reservation_id: r.id });
     }

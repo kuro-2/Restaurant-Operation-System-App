@@ -14,7 +14,7 @@
 // Paths are never guessed silently: in PRODUCTION a missing path is an error ("enter it from OpenTable's
 // docs") unless settings.use_default_paths = true, and a 404 on a default path says so in the report.
 import { httpFetch } from "./http.ts";
-import { type Credentials, num, pickAny, str } from "./platform.ts";
+import { type Credentials, isUuid, num, pickAny, str } from "./platform.ts";
 import { TokenCache, withAuthRetry } from "./token_cache.ts";
 
 export const otTokens = new TokenCache();
@@ -187,7 +187,21 @@ export function mapOtState(raw: unknown): "Pending" | "Booked" | "Arrived" | "La
   return null;
 }
 
-/** One OpenTable reservation → the shape opentable_ingest expects (state null = unknown, see mapOtState). */
+/**
+ * Our reservation id as OpenTable echoes it back: the "book" POST sends partner_reference = reservations.id.
+ * Only a UUID counts (another partner's reference can never be one of ours, and the database casts it).
+ */
+export function partnerReference(x: Record<string, unknown>): string | undefined {
+  const v = str(pickAny(x, ["partner_reference", "partnerReference", "partner_ref", "partnerRef", "partner.reference", "partner_reservation_id"]));
+  return isUuid(v) ? v.toLowerCase() : undefined;
+}
+
+/**
+ * One OpenTable reservation → the shape opentable_ingest expects (state null = unknown, see mapOtState).
+ * partner_reference (also as partnerReference) is our own reservation id when we booked it: ot_upsert
+ * matches on it first, so a booking we gave up on (FAILED after a lost answer, or CANCELLED) is attached and
+ * cancelled on OpenTable instead of coming back as a new confirmed table.
+ */
 export function normalizeReservation(x: Record<string, unknown>, tz: string): Record<string, unknown> | null {
   const id = otReservationId(x);
   if (!id) return null;
@@ -202,8 +216,11 @@ export function normalizeReservation(x: Record<string, unknown>, tz: string): Re
   const tables = pickAny(x, ["table_numbers", "tables", "table_number", "tableLabel"]);
   const rawState = str(pickAny(x, ["state", "status", "reservation_state"]));
   const start = utc ? toEpochMs(utc) : NaN;
+  const partnerRef = partnerReference(x);
   return {
     id,
+    partner_reference: partnerRef,
+    partnerReference: partnerRef,
     confirmationNumber: str(pickAny(x, ["confirmation_number", "confirmationNumber"])) || undefined,
     version,
     state: mapOtState(rawState),
@@ -226,6 +243,9 @@ export function normalizeReservation(x: Record<string, unknown>, tz: string): Re
 
 /** Does an OpenTable record look like the app reservation `r` (used to find a booking whose answer was lost)? */
 export function matchesReservation(n: Record<string, unknown>, r: Record<string, unknown>): boolean {
+  // our own id echoed back is the exact answer, either way
+  const ref = str(n.partner_reference) || str(n.partnerReference);
+  if (ref && r.id) return ref.toLowerCase() === String(r.id).toLowerCase();
   if (Math.abs(toEpochMs(n.dateTime) - toEpochMs(r.start_at)) > 60_000) return false;
   if (Number(n.partySize) !== Number(r.party_size)) return false;
   const g = (n.guest ?? {}) as Record<string, unknown>;

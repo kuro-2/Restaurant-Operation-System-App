@@ -13,7 +13,7 @@ import {
   rpcRoute,
   toastLogin,
 } from "../_shared/test_utils.ts";
-import { handler } from "./handler.ts";
+import { handler, paidCents } from "./handler.ts";
 
 const REF = "cs_0123456789abcdef0123456789abcdef";
 const SECRET = "whsec_test";
@@ -187,42 +187,192 @@ Deno.test("create: a 502 is not retried (no second checkout page)", async () => 
   }
 });
 
-Deno.test("refund: internal only; posts once to the configured refund path and reports the result", async () => {
+const REFUND_ID = "6f1c2d3e-0000-4000-8000-00000000ab12";
+const refundDetails = (over: Record<string, unknown> = {}) => ({
+  refund_id: REFUND_ID,
+  brand_id: "b1",
+  store_id: "s1",
+  amount_cents: 1500,
+  currency: "USD",
+  method: "TOAST_API",
+  status: "PENDING",
+  session_ref: REF,
+  provider_session_id: "prov-1",
+  provider_payment_id: "pay-1",
+  refund_path: null,
+  ...over,
+});
+const refundRoute = (over: Record<string, unknown> = {}, asked: any[] = []): Route =>
+  rpcRoute("checkout_refund_request", (a) => {
+    asked.push(a);
+    return refundDetails(over);
+  });
+const refundCall = (body: Record<string, unknown> = {}, internal = true) =>
+  post("https://fn.test/toast-checkout", { action: "refund", refund_id: REFUND_ID, session_ref: REF, ...body },
+    internal ? { "x-internal-token": INTERNAL_TOKEN } : {});
+
+Deno.test("refund (C1): internal only; reads checkout_refund_request(refund_id), posts once, reports checkout_refund_result", async () => {
   const seen = fresh();
+  const asked: any[] = [];
   const f = installFetch(routes({ status: "PAID", provider_payment_id: "pay-1" }, seen, [
+    refundRoute({}, asked),
     on("POST", /\/payments\/pay-1\/refund$/, () => jsonRes(200, { status: "REFUNDED", id: "rf-1" })),
   ], { refund_path: "/payments/{payment}/refund" }));
   try {
-    const anon = await handler(post("https://fn.test/toast-checkout", { action: "refund", session_ref: REF }));
-    assertEquals(anon.status, 401);
-    const r = await (await handler(post("https://fn.test/toast-checkout", { action: "refund", session_ref: REF, amount_cents: 1500 }, {
-      "x-internal-token": INTERNAL_TOKEN,
-    }))).json();
-    assertEquals([r.ok, r.state, r.refund_id], [true, "REFUNDED", "rf-1"]);
+    assertEquals((await handler(refundCall({}, false))).status, 401);
+    assertEquals((await handler(refundCall({ refund_id: "nope" }))).status, 400);
+    const r = await (await handler(refundCall())).json();
+    assertEquals([r.ok, r.state, r.reference], [true, "REFUNDED", "rf-1"]);
+    assertEquals(asked, [{ p_refund_id: REFUND_ID }]);
     const sent = f.calls.find((c) => /refund$/.test(c.url))!;
-    assertEquals((sent.body as any).amountInCents, 1500);
-    assertEquals(sent.headers.get("idempotency-key"), "rf_0123456789abcdef0123456789abcdef_1500");
-    assertEquals(seen.refunds[0].p_ok, true);
-    const tooMuch = await handler(post("https://fn.test/toast-checkout", { action: "refund", session_ref: REF, amount_cents: 999999 }, {
-      "x-internal-token": INTERNAL_TOKEN,
-    }));
-    assertEquals(tooMuch.status, 400);
+    assertEquals((sent.body as any).amountInCents, 1500, "the amount comes from the database");
+    assertEquals(sent.headers.get("idempotency-key"), "rf_6f1c2d3e00004000800000000000ab12");
+    assertEquals(seen.refunds, [{ p_refund_id: REFUND_ID, p_ok: true, p_reference: "rf-1", p_error: null }]);
   } finally {
     f.restore();
   }
 });
 
-Deno.test("refund: a 500 is not retried and is reported as unknown", async () => {
+Deno.test("refund (C1): the database's refund_path wins; accepted-but-processing still reports ok with our reference", async () => {
   const seen = fresh();
-  const f = installFetch(routes({ status: "PAID" }, seen, [on("POST", /refunds$/, () => jsonRes(500, {}))]));
+  const f = installFetch(routes({ status: "PAID" }, seen, [
+    refundRoute({ refund_path: "/sessions/{ref}/refund" }),
+    on("POST", /\/sessions\/cs_[0-9a-f]+\/refund$/, () => jsonRes(202, {})),
+  ]));
   try {
-    const r = await (await handler(post("https://fn.test/toast-checkout", { action: "refund", session_ref: REF }, {
-      "x-internal-token": INTERNAL_TOKEN,
-    }))).json();
-    assertEquals([r.ok, r.uncertain], [false, true]);
-    assertEquals(f.count(/refunds$/, "POST"), 1);
-    assertEquals(seen.refunds[0].p_ok, false);
+    const r = await (await handler(refundCall())).json();
+    assertEquals([r.ok, r.state], [true, "PENDING"]);
+    assertEquals(seen.refunds[0].p_reference, "rf_6f1c2d3e00004000800000000000ab12");
   } finally {
     f.restore();
   }
+});
+
+Deno.test("refund (C1): a 500 is not retried; reported not ok so staff refund it by hand", async () => {
+  const seen = fresh();
+  const f = installFetch(routes({ status: "PAID" }, seen, [refundRoute(), on("POST", /refunds$/, () => jsonRes(500, {}))]));
+  try {
+    const r = await (await handler(refundCall())).json();
+    assertEquals([r.ok, r.uncertain], [false, true]);
+    assertEquals(f.count(/refunds$/, "POST"), 1);
+    assertEquals([seen.refunds[0].p_ok, seen.refunds[0].p_reference], [false, null]);
+    assert(String(seen.refunds[0].p_error).includes("Check the payment in Toast"));
+  } finally {
+    f.restore();
+  }
+});
+
+Deno.test("refund (C1): declined by Toast ⇒ not ok with Toast's reason", async () => {
+  const seen = fresh();
+  const f = installFetch(routes({ status: "PAID" }, seen, [refundRoute(), on("POST", /refunds$/, () => jsonRes(422, { message: "already refunded" }))]));
+  try {
+    const r = await (await handler(refundCall())).json();
+    assertEquals(r.ok, false);
+    assertEquals(seen.refunds[0], { p_refund_id: REFUND_ID, p_ok: false, p_reference: null, p_error: "already refunded" });
+  } finally {
+    f.restore();
+  }
+});
+
+Deno.test("refund (C1): settled or manual refunds are skipped; wrong checkout and over-refunds are refused", async () => {
+  for (const over of [{ status: "SUCCEEDED" }, { method: "MANUAL" }]) {
+    const seen = fresh();
+    const f = installFetch(routes({ status: "PAID" }, seen, [refundRoute(over)]));
+    try {
+      const r = await (await handler(refundCall())).json();
+      assertEquals(r.ok, true);
+      assert(r.skipped);
+      assertEquals(f.count(/refunds$/, "POST"), 0);
+      assertEquals(seen.refunds.length, 0);
+    } finally {
+      f.restore();
+    }
+  }
+  {
+    const seen = fresh();
+    const f = installFetch(routes({ status: "PAID" }, seen, [refundRoute()]));
+    try {
+      const other = "cs_ffffffffffffffffffffffffffffffff";
+      assertEquals((await handler(refundCall({ session_ref: other }))).status, 400);
+      assertEquals(seen.refunds.length, 0);
+    } finally {
+      f.restore();
+    }
+  }
+  {
+    const seen = fresh();
+    const f = installFetch(routes({ status: "PAID" }, seen, [refundRoute({ amount_cents: 999999 })]));
+    try {
+      const r = await (await handler(refundCall())).json();
+      assertEquals(r.ok, false);
+      assertEquals(f.count(/refunds$/, "POST"), 0);
+      assertEquals(seen.refunds[0].p_ok, false);
+    } finally {
+      f.restore();
+    }
+  }
+});
+
+Deno.test("verify (F1): amount_cents excludes the tip, tip_cents separate, charged_cents = everything charged", async () => {
+  const seen = fresh();
+  // session 40.28; the guest added a 5.00 tip on the page: the provider reports 45.28 including the tip
+  const f = installFetch(routes({}, seen, [on("GET", /\/checkout\/v1\/sessions\/prov-1$/, () => jsonRes(200, { status: "PAID", amount: 45.28, tipAmount: 5 }))]));
+  try {
+    await handler(post("https://fn.test/toast-checkout", { action: "verify", session_ref: REF }));
+    const v = seen.confirms[0].p_verification;
+    assertEquals(seen.confirms[0].p_paid, true);
+    assertEquals(v.amount_cents, 4028); // = the session amount: the database compares it as-is, no second tip deduction
+    assertEquals(v.tip_cents, 500);
+    assertEquals(v.total_cents, 4528);
+    assertEquals(v.charged_cents, 4528);
+    assertEquals(v.overpaid_cents, 0);
+    assertEquals(seen.reports.some((x) => x.p_kind === "CHECKOUT_AMOUNT_MISMATCH"), false);
+  } finally {
+    f.restore();
+  }
+});
+
+Deno.test("verify (F1): no tip ⇒ tip_cents 0; a provider that reports the tip outside the amount still adds up", async () => {
+  const seen = fresh();
+  const f = installFetch(routes({}, seen, [on("GET", /\/checkout\/v1\/sessions\/prov-1$/, () => jsonRes(200, { status: "PAID", amount: 40.28 }))]));
+  try {
+    await handler(post("https://fn.test/toast-checkout", { action: "verify", session_ref: REF }));
+    assertEquals(seen.confirms[0].p_verification.tip_cents, 0);
+    assertEquals(seen.confirms[0].p_verification.amount_cents, 4028);
+  } finally {
+    f.restore();
+  }
+  const seen2 = fresh();
+  const g = installFetch(routes({}, seen2, [on("GET", /\/checkout\/v1\/sessions\/prov-1$/, () => jsonRes(200, { status: "PAID", amount: 40.28, tipAmount: 3 }))], {
+    amount_includes_tip: false,
+  }));
+  try {
+    await handler(post("https://fn.test/toast-checkout", { action: "verify", session_ref: REF }));
+    const v = seen2.confirms[0].p_verification;
+    assertEquals([v.amount_cents, v.tip_cents, v.charged_cents], [4028, 300, 4328]);
+  } finally {
+    g.restore();
+  }
+});
+
+Deno.test("verify (F1): a short payment with a tip is short by the amount excluding the tip", async () => {
+  const seen = fresh();
+  // 35.00 charged of which 5.00 tip: 30.00 toward a 40.28 order
+  const f = installFetch(routes({}, seen, [on("GET", /\/checkout\/v1\/sessions\/prov-1$/, () => jsonRes(200, { status: "PAID", amount: 35, tipAmount: 5 }))]));
+  try {
+    await handler(post("https://fn.test/toast-checkout", { action: "verify", session_ref: REF }));
+    const v = seen.confirms[0].p_verification;
+    assertEquals([v.amount_cents, v.tip_cents, v.charged_cents], [3000, 500, 3500]);
+    assert(seen.reports.some((x) => x.p_kind === "CHECKOUT_AMOUNT_MISMATCH"));
+  } finally {
+    f.restore();
+  }
+});
+
+Deno.test("refund (F1): a paid order's refund may include the tip (capped at what the card was charged)", () => {
+  const row = { amount_cents: 4028, late_amount_cents: null, verification: { amount_cents: 4028, tip_cents: 500, total_cents: 4528, charged_cents: 4528 } } as any;
+  assertEquals(paidCents(row), 4528);
+  // older rows without charged_cents: amount + overpaid + tip
+  assertEquals(paidCents({ ...row, verification: { amount_cents: 4028, overpaid_cents: 100, tip_cents: 500 } }), 4628);
+  assertEquals(paidCents({ ...row, verification: {} }), 4028);
 });

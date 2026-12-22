@@ -5,15 +5,28 @@
 //   POST { action: "verify", session_ref }   (app)   asks the provider, server to server, whether it was
 //                                                   paid; only then is the order sent to the kitchen and
 //                                                   Toast, or the reservation booked on OpenTable.
-//   POST { action: "refund", session_ref, amount_cents?, reason? }   (database, x-internal-token)
-//                                                   refunds a paid session through refund_path and reports
-//                                                   the result (checkout_refund_result when the database
-//                                                   has it, integration_report otherwise).
+//   POST { action: "refund", refund_id, session_ref }   (database, x-internal-token)
+//                                                   reads the refund with checkout_refund_request(refund_id),
+//                                                   refunds it through refund_path and reports with
+//                                                   checkout_refund_result(refund_id, ok, reference, error).
+//                                                   ok=false ⇒ the database makes it a manual refund for staff.
 //   POST ?action=webhook                     (provider) signed notification; re-checked with the status
 //                                                   endpoint, or trusted as signed when that is down.
 //
 // Rules: amounts come from the database, never the app. A "paid" verdict must carry the amount (a tip
-// added on the page is allowed). A payment that arrives after the session closed (expired, cancelled,
+// added on the page is allowed).
+//
+// Tip semantics (F1, one meaning everywhere): checkout_confirm's p_verification carries
+//   amount_cents   = what was charged EXCLUDING the tip, compared as-is with the session amount
+//                    (clamped to the session amount when the guest paid more, e.g. a surcharge;
+//                    overpaid_cents says by how much). The database must NOT subtract the tip again.
+//   tip_cents      = the tip added on the page (0 when none), separately.
+//   total_cents    = the amount as the provider reported it; charged_cents = everything the card was
+//                    charged (amount + tip + any surcharge).
+// The database records amount + tip on the payment intent / late amount, and a refund of a paid order
+// includes the tip; paidCents() below caps a refund at charged_cents.
+//
+// A payment that arrives after the session closed (expired, cancelled,
 // failed) is still reported to the database, which decides (reinstate or refund), and staff are alerted.
 // Create and refund are POSTs: never retried blindly (http.ts); an unanswered create is found again by
 // our reference before a second one is opened.
@@ -42,7 +55,7 @@ import {
   eq,
   errText,
   isInternal,
-  isMissingFunction,
+  isUuid,
   json,
   maybeCredentials,
   report,
@@ -61,6 +74,8 @@ export type Row = SessionRow & {
   status: string;
   checkout_url: string | null;
   guest_session_id: string | null;
+  verification?: Record<string, unknown> | null;
+  late_amount_cents?: number | null;
 };
 
 const FINAL = ["PAID", "FAILED", "CANCELLED", "EXPIRED"];
@@ -117,7 +132,8 @@ async function confirm(row: Row, c: Credentials, v: Verdict, source: string): Pr
     toast_status: v.raw_status,
     amount_cents: check?.ok ? check.amount_cents : v.amount_cents,
     total_cents: v.total_cents,
-    tip_cents: v.tip_cents,
+    tip_cents: v.tip_cents ?? 0,
+    charged_cents: v.charged_cents,
     overpaid_cents: check?.ok ? check.overpaid_cents : undefined,
     payment_id: v.payment_id,
     card: v.card,
@@ -245,68 +261,101 @@ async function create(row: Row, c: Credentials): Promise<Response> {
   return json(200, { ok: true, checkout_url: page.url, checkout: out });
 }
 
-/** Tell the database how a refund went. Falls back to the run log when the database has no result RPC yet. */
-async function refundResult(row: Row, ok: boolean, payload: Record<string, unknown>) {
-  try {
-    await rpc("checkout_refund_result", {
-      p_session_ref: row.session_ref,
-      p_ok: ok,
-      p_refund_id: payload.refund_id ?? null,
-      p_amount_cents: payload.amount_cents,
-      p_error: payload.error ?? null,
-      p_raw: payload,
-    });
-  } catch (e) {
-    if (!isMissingFunction(e)) console.error("checkout_refund_result failed", e);
-  }
-  await report(row.brand_id, row.store_id, "TOAST_CHECKOUT", "CHECKOUT_REFUND", ok,
-    ok
-      ? `Refund of ${(Number(payload.amount_cents) / 100).toFixed(2)} ${payload.state === "PENDING" ? "requested" : "done"} for ${row.session_ref}.`
-      : `Refund for ${row.session_ref} did not go through: ${payload.error}`,
-    { session_ref: row.session_ref, ...payload });
+/** What checkout_refund_request(p_refund_id) returns (migration 20261222000100). */
+export type RefundRequest = {
+  refund_id: string;
+  brand_id: string;
+  store_id: string;
+  amount_cents: number;
+  currency?: string | null;
+  method: string; // TOAST_API | MANUAL | SIMULATED | GIFT_CARD | DEMO
+  status: string; // psp_refund_status: PENDING | SUCCEEDED | ...
+  session_ref: string | null;
+  provider_session_id: string | null;
+  provider_payment_id: string | null;
+  refund_path: string | null;
+};
+
+/** Most the guest paid on a session (the page may have added a tip; a late payment has its own amount). */
+export function paidCents(row: Row): number {
+  const v = (row.verification ?? {}) as Record<string, unknown>;
+  const n = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : 0);
+  return Math.max(
+    row.amount_cents,
+    n(v.charged_cents),
+    n(v.total_cents),
+    n(v.amount_cents) + n(v.overpaid_cents) + n(v.tip_cents),
+    n(row.late_amount_cents),
+  );
 }
 
-export async function refund(row: Row, c: Credentials | null, body: Record<string, unknown>): Promise<Response> {
-  const amount = body.amount_cents === undefined ? row.amount_cents : Number(body.amount_cents);
-  if (!Number.isInteger(amount) || amount <= 0 || amount > row.amount_cents) {
-    return json(400, { ok: false, error: "Refund amount must be whole cents, more than 0 and at most what was paid." });
+/** Tell the database how a refund went: checkout_refund_result(p_refund_id, p_ok, p_reference, p_error). */
+async function refundResult(refundId: string, ok: boolean, reference: string | null, error: string | null) {
+  return await rpc("checkout_refund_result", { p_refund_id: refundId, p_ok: ok, p_reference: reference, p_error: error });
+}
+
+/**
+ * Refund one order_refunds_and_disputes row through the checkout contract. Everything (amount, session,
+ * provider ids) comes from the database via checkout_refund_request; the result goes back through
+ * checkout_refund_result. ok=false makes the database turn it into a MANUAL refund for staff.
+ */
+export async function refund(refundId: string, sessionRefHint: string | null): Promise<Response> {
+  const d = await rpc<RefundRequest>("checkout_refund_request", { p_refund_id: refundId });
+  if (!d?.refund_id) return json(404, { ok: false, error: "Refund not found." });
+  if (sessionRefHint && d.session_ref && sessionRefHint !== d.session_ref) {
+    return json(400, { ok: false, error: "The refund belongs to another checkout." });
   }
-  const reason = str(body.reason, "Refund");
-  const ref = refundReference(row.session_ref, amount);
-  if (row.mode === "SIMULATED") {
-    const payload = { state: "REFUNDED", refund_id: `sim_${ref}`, amount_cents: amount, refund_ref: ref, simulated: true };
-    await refundResult(row, true, payload);
-    return json(200, { ok: true, ...payload });
+  if (d.status !== "PENDING" || d.method !== "TOAST_API") {
+    // settled already (simulator, staff, an earlier call) or not ours to send
+    return json(200, { ok: true, skipped: `refund is ${String(d.status).toLowerCase()} (${String(d.method).toLowerCase()})` });
   }
-  const s = c!.connection!.settings;
+  const fail = async (error: string, extra: Record<string, unknown> = {}) => {
+    await refundResult(refundId, false, null, error);
+    return json(200, { ok: false, state: "FAILED", error, ...extra });
+  };
+  const amount = Number(d.amount_cents);
+  if (!Number.isInteger(amount) || amount <= 0) return await fail("The refund amount is not whole cents above 0.");
+  if (!d.session_ref) return await fail("No paid Toast checkout was found for this refund.");
+  const row = await session(d.session_ref);
+  if (!row) return await fail("The checkout for this refund was not found.");
+  if (row.mode === "SIMULATED") return await fail("This checkout was simulated; settle the refund in the app.");
+  if (amount > paidCents(row)) return await fail("The refund is larger than what was paid on this checkout.");
+
+  const c = await checkoutCreds(row);
+  const s = c.connection!.settings;
+  const target = {
+    ...row,
+    provider_session_id: d.provider_session_id ?? row.provider_session_id,
+    provider_payment_id: d.provider_payment_id ?? row.provider_payment_id,
+  };
+  const ref = refundReference(refundId);
   let res;
   try {
-    res = await toastFetch(c!, refundPath(s, row), {
+    res = await toastFetch(c, refundPath({ ...s, refund_path: str(d.refund_path) || s.refund_path }, target), {
       method: "POST",
-      body: JSON.stringify(refundRequest(row, amount, reason, ref)),
+      body: JSON.stringify(refundRequest(target, amount, "Refund", ref, d.currency || "USD")),
       headers: { "Idempotency-Key": ref },
     }, { providerDedupes: s.refund_dedupes === true });
   } catch (e) {
-    const payload = { state: "UNKNOWN", amount_cents: amount, refund_ref: ref, uncertain: isUncertain(e), error: errText(e) };
-    await refundResult(row, false, payload);
-    return json(200, { ok: false, ...payload });
+    return await fail(
+      isUncertain(e)
+        ? `Toast did not answer the refund (${errText(e)}). Check the payment in Toast before refunding it by hand.`
+        : errText(e),
+      { uncertain: isUncertain(e), refund_ref: ref },
+    );
   }
   if (uncertainStatus(res.status)) {
-    const payload = {
-      state: "UNKNOWN",
-      amount_cents: amount,
-      refund_ref: ref,
+    return await fail(`Toast answered the refund with ${res.status}. Check the payment in Toast before refunding it by hand.`, {
       uncertain: true,
-      error: `Refund answered ${res.status}; check the payment in Toast before trying again.`,
-    };
-    await refundResult(row, false, payload);
-    return json(200, { ok: false, ...payload });
+      refund_ref: ref,
+    });
   }
   const v = parseRefund(s, res.status, res.body);
-  const ok = v.state !== "FAILED";
-  const payload = { ...v, amount_cents: amount, refund_ref: ref, error: ok ? undefined : v.reason };
-  await refundResult(row, ok, payload);
-  return json(200, { ok, ...payload });
+  if (v.state === "FAILED") return await fail(v.reason ?? "Toast did not refund it.", { refund_ref: ref, raw_status: v.raw_status });
+  // REFUNDED, or accepted and still processing at Toast (PENDING): the request went through
+  const reference = v.refund_id || ref;
+  const out = await refundResult(refundId, true, reference, null);
+  return json(200, { ok: true, state: v.state, refund_id: v.refund_id, reference, amount_cents: amount, refund: out });
 }
 
 export async function handler(req: Request): Promise<Response> {
@@ -317,19 +366,30 @@ export async function handler(req: Request): Promise<Response> {
 
   const body = await req.json().catch(() => ({})) as Record<string, unknown>;
   const { action, session_ref } = body as { action?: string; session_ref?: string };
+
+  if (action === "refund") {
+    // { action: "refund", refund_id, session_ref } from the database (app.refund_create), internal only
+    if (!(await isInternal(req))) return json(401, { error: "Not allowed" });
+    const refundId = body.refund_id;
+    if (!isUuid(refundId)) return json(400, { error: "refund_id is required." });
+    const hint = typeof session_ref === "string" && /^cs_[0-9a-f]{32}$/.test(session_ref) ? session_ref : null;
+    try {
+      return await refund(refundId, hint);
+    } catch (e) {
+      const msg = errText(e);
+      try {
+        await refundResult(refundId, false, null, msg);
+      } catch (e2) {
+        console.error("checkout_refund_result failed", e2);
+      }
+      return json(200, { ok: false, error: msg });
+    }
+  }
+
   if (typeof session_ref !== "string" || !/^cs_[0-9a-f]{32}$/.test(session_ref)) return json(400, { error: "Unknown checkout." });
-  if (action === "refund" && !(await isInternal(req))) return json(401, { error: "Not allowed" });
   const row = await session(session_ref);
   if (!row) return json(404, { error: "Unknown checkout." });
 
-  if (action === "refund") {
-    try {
-      return await refund(row, row.mode === "SIMULATED" ? null : await checkoutCreds(row), body);
-    } catch (e) {
-      await report(row.brand_id, row.store_id, "TOAST_CHECKOUT", "CHECKOUT_REFUND", false, `Refund failed: ${errText(e)}`, { session_ref });
-      return json(200, { ok: false, error: errText(e) });
-    }
-  }
   if (row.mode === "SIMULATED") return json(400, { error: "This checkout is simulated; it is completed in the app." });
 
   try {

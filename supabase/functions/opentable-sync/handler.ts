@@ -3,7 +3,9 @@
 // apply it to the app (opentable_ingest). Pages through the Sync API until it is caught up.
 //   • the cursor is compared as instants, never as strings, and only moves forward;
 //   • a record whose OpenTable state we do not recognise is NOT applied (it would otherwise default to
-//     "confirmed" and could reopen a cancelled booking); the run report lists those states.
+//     "confirmed" and could reopen a cancelled booking); the run report lists those states;
+//   • each record carries partner_reference (our reservation id, sent when we booked it), which ot_upsert
+//     matches first: a booking we marked FAILED or CANCELLED is attached and cancelled on OpenTable, not re-created.
 // Called by the database's minute job with x-internal-token. Body: { brand_id, store_id, since }
 import { advanceCursor, normalizeReservation, otCallError, otFetch, otPath, otRid, toEpochMs } from "../_shared/opentable.ts";
 import { cors, credentials, errText, isInternal, json, report, rpc, str } from "../_shared/platform.ts";

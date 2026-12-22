@@ -94,7 +94,7 @@ Deno.test("toastFetch: one login for many calls, re-login after 401, restaurant 
     const r = await toastFetch(cr, "/menus/v2/metadata");
     assertEquals(r.status, 200);
     assertEquals((r.body as Record<string, string>).auth, "Bearer tok2");
-    assertEquals((r.body as Record<string, string>).rg, "4eb08932-ef41-42e3-8d46-66bb70826083");
+    assertEquals((r.body as Record<string, string>).rg, "7a1e2b3c-0000-4abc-8def-000000000029");
     await toastFetch(cr, "/menus/v2/metadata");
     assertEquals(logins, 2);
   } finally {
