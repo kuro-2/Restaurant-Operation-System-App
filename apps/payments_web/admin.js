@@ -160,10 +160,11 @@ function editLook(a) {
   const pick = (label, list, v) => { const i = h('select', Object.entries(list).map(([k, t]) => h('option', { value: k, selected: k === v }, t))); return { i, el: h('label', label, i) }; };
   const on = h('input', { type: 'checkbox', checked: own, onchange: () => { more.hidden = !on.checked; } });
   const f = { background: field('Background', { type: 'color', value: l.background || '#171717' }), button: field('Button', { type: 'color', value: l.button || '#151515' }), corners: pick('Corners', { rounded: 'Rounded', pill: 'Pill', square: 'Square' }, l.corners), font: pick('Font', FONTS, l.font) };
-  const logo = field('Logo address', { type: 'url', placeholder: 'https://', value: l.logo || '' }, 'Leave empty to show the restaurant\'s name. It must be readable on the background.');
-  const more = h('div.stack', { hidden: !own }, h('div.grid', Object.values(f).map((x) => x.el)), logo.el);
+  const logo = field('Logo address', { type: 'url', placeholder: 'https://', value: l.logo || '' }, 'Takes the place of the restaurant\'s name. Shown very small, so best left empty.');
+  const pic = field('Icon address', { type: 'url', placeholder: 'https://', value: l.icon || '' }, 'A square picture beside the restaurant\'s name.');
+  const more = h('div.stack', { hidden: !own }, h('div.grid', Object.values(f).map((x) => x.el)), pic.el, logo.el);
   dialog(`Card page for ${a.name}`, h('div.stack', h('p.mute', 'How Stripe\'s card page looks when guests come from this app.'), h('label.check', on, 'Use this app\'s own look'), more), {
-    ok: async () => { await api('app_look', { id: a.id, look: on.checked ? { ...Object.fromEntries(Object.entries(f).map(([k, x]) => [k, x.i.value])), logo: logo.i.value.trim() } : {} }); await load(); } });
+    ok: async () => { await api('app_look', { id: a.id, look: on.checked ? { ...Object.fromEntries(Object.entries(f).map(([k, x]) => [k, x.i.value])), logo: logo.i.value.trim(), icon: pic.i.value.trim() } : {} }); await load(); } });
 }
 const keys = (r) => dialog(`Keys for ${r.name}`, h('div.stack', h('p.note.warn', 'Shown once. Put them in the app\'s own settings on its server now; never in an email or chat.'), secret('Access key', r.access_key), r.signing_secret && secret('Signing secret', r.signing_secret)));
 function apps() {

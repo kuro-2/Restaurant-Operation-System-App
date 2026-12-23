@@ -125,7 +125,8 @@ export function cleanLook(v: unknown): Obj {
   for (const k of ["background", "button"]) if (/^#[0-9a-f]{6}$/i.test(String(o[k] ?? ""))) out[k] = o[k];
   if (Object.hasOwn(CORNERS, String(o.corners))) out.corners = o.corners;
   if (FONTS.includes(String(o.font))) out.font = o.font;
-  if (goodUrl(o.logo) && o.logo.startsWith("https://")) out.logo = o.logo;
+  // a logo takes the place of the restaurant's name; an icon (square) sits beside it
+  for (const k of ["logo", "icon"]) if (goodUrl(o[k]) && String(o[k]).startsWith("https://")) out[k] = o[k];
   return out;
 }
 /** A look in Stripe's words, or nothing when the app has none. */
@@ -138,6 +139,7 @@ export function branding(v: unknown): Obj | undefined {
     border_style: CORNERS[String(l.corners)],
     font_family: l.font,
     logo: l.logo ? { type: "url", url: l.logo } : undefined,
+    icon: l.icon ? { type: "url", url: l.icon } : undefined,
   };
 }
 

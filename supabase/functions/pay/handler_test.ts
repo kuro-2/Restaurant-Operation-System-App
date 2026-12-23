@@ -28,7 +28,7 @@ Deno.test("the look of the card page: known values only, in Stripe's words", () 
   assertEquals(cleanLook({ background: "#171717", button: "red", corners: "pill", font: "comic", logo: "http://x.test/a.png", extra: 1 }), { background: "#171717", corners: "pill" });
   assertEquals(cleanLook({ corners: "constructor" }), {});
   assertEquals([branding({}), branding(null), branding("x")], [undefined, undefined, undefined]);
-  assertEquals(compact(branding({ button: "#F70206", corners: "square", logo: "https://x.test/a.png" })), { button_color: "#F70206", border_style: "rectangular", logo: { type: "url", url: "https://x.test/a.png" } });
+  assertEquals(compact(branding({ button: "#F70206", corners: "square", logo: "https://x.test/a.png", icon: "https://x.test/i.png" })), { button_color: "#F70206", border_style: "rectangular", logo: { type: "url", url: "https://x.test/a.png" }, icon: { type: "url", url: "https://x.test/i.png" } });
 });
 
 Deno.test("signatures: right secret, right body, not old", async () => {
