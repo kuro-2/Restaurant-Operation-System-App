@@ -1,4 +1,4 @@
-# Connections: Toast, Toast hosted checkout, OpenTable, Nexora Guest 360
+# Connections: Toast, card payments, OpenTable, Nexora Guest 360
 
 Everything is switched on and configured in **PCD Kitchen → More → App studio → Connections**
 (Brand HQ and store managers). Each connection has a mode:
@@ -80,7 +80,15 @@ A database job (`pcd-integrations-tick`, every minute) drives all the background
 - **Login:** one token per client, kept 24 h and renewed in its last minute; one login at a time; a
   401 drops it and retries once.
 
-## Toast hosted checkout: payments
+## Card payments (Stripe)
+
+Switch **Card payments** to Sandbox or Live and guests pay through our payment service; see
+[PAYMENTS.md](PAYMENTS.md). Where it is off, the Toast checkout below is used.
+
+## Toast hosted checkout: payments (parked)
+
+Kept as it is until Toast opens its checkout to us. The rules in 1–5 (holds, tips, late payments,
+refunds) are the same for card payments.
 
 **Honest status:** Toast does **not** publish a hosted-checkout API for third-party apps. The
 `toast-checkout` function is an **adapter**: its paths and field names are settings on the Toast

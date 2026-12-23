@@ -707,7 +707,7 @@ Future<bool> showRefundDialog(BuildContext context, WidgetRef ref, Json order, i
                   Text(
                     scope == 'MAKE_GOOD_CREDIT'
                         ? 'Points land in the guest\'s account right away. No money moves.'
-                        : 'The refund goes back through Toast. It shows as refunded once Toast confirms.',
+                        : 'The refund goes back to the card. It shows as refunded once that is confirmed.',
                     style: Theme.of(c).textTheme.bodySmall,
                   ),
               ],

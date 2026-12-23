@@ -62,6 +62,8 @@ create function pg_temp.u(p_who text) returns uuid language sql immutable as $$
                     when 'lu' then 'a5000000-0000-4000-8000-000000000003' when 'gia' then 'a5000000-0000-4000-8000-000000000004'
                     when 'hal' then 'a5000000-0000-4000-8000-000000000005' when 'pip_hq' then 'a0000000-0000-4000-8000-000000000001'
                     when 'pip_gm' then 'a0000000-0000-4000-8000-000000000002' end::uuid $$;
+-- weekday offers (Wine Wednesday 2x) would change the points this test counts
+update loyalty_programs set bonus_rules_jsonb = '[]'::jsonb where brand_id = 'b0000000-0000-4000-8000-000000000003';
 create function pg_temp.brand() returns uuid language sql immutable as $$ select 'b0000000-0000-4000-8000-000000000003'::uuid $$;
 create function pg_temp.prime() returns uuid language sql immutable as $$ select 'e0000000-0000-4000-8000-000000000001'::uuid $$;
 create function pg_temp.item(p_name text) returns uuid language sql stable as $$

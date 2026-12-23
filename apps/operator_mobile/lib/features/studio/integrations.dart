@@ -1,5 +1,5 @@
-// Connections: Toast (menu, offers and prices in; orders out), Toast hosted checkout
-// (payments), OpenTable (tables in, bookings out, sync every 2–4 minutes) and Nexora Guest 360
+// Connections: Toast (menu, offers and prices in; orders out), card payments
+// (the payment service; Toast's own checkout is parked until Toast opens it to us), OpenTable (tables in, bookings out, sync every 2–4 minutes) and Nexora Guest 360
 // (guests, visits, orders and points out). Keys go into the server's vault and are never shown
 // again; only the last four characters are displayed.
 import 'package:api_contracts/api_contracts.dart';
@@ -30,7 +30,9 @@ const _providers = [
   _Provider('TOAST', 'Toast POS', 'Reads the menu, prices, modifiers and discounts. Sends every app order to the kitchen through Toast.', true,
       [('client_id', 'Client ID'), ('client_secret', 'Client secret'), ('webhook_secret', 'Webhook secret')],
       {'restaurant_guid': '', 'api_host': 'https://ws-api.toasttab.com', 'oauth_url': '', 'menu_sync_minutes': 15, 'import_discounts': true, 'app_discount_guid': '', 'other_payment_guid': ''}),
-  _Provider('TOAST_CHECKOUT', 'Toast hosted checkout', 'Guests pay on Toast\'s secure page. Orders and deposits go ahead only after Toast confirms the payment.', false,
+  _Provider('PAYMENTS', 'Card payments', 'Guests pay by card, Apple Pay or Google Pay on a secure page. The money goes to the restaurant\'s own bank. Orders and deposits go ahead only after the payment is confirmed.', true,
+      [('access_key', 'Access key'), ('signing_secret', 'Signing secret')], {'session_minutes': 15, 'price_check': true}),
+  _Provider('TOAST_CHECKOUT', 'Toast checkout (parked)', 'Used only where Card payments is off. Keep it on Test until Toast opens its checkout to us.', false,
       [('client_id', 'Client ID'), ('client_secret', 'Client secret'), ('webhook_secret', 'Webhook secret')],
       {'session_minutes': 15, 'checkout_attaches_payment': true}),
   _Provider('OPENTABLE', 'OpenTable', 'Shows open tables, books, changes and cancels on OpenTable, and pulls OpenTable changes into the app every few minutes.', true,
@@ -43,12 +45,15 @@ const _providers = [
 
 const _modes = {'OFF': 'Off', 'SIMULATED': 'Test (no real calls)', 'SANDBOX': 'Sandbox', 'PRODUCTION': 'Live'};
 
+/// Card payments have no "no real calls" mode: while they are off, the Toast checkout's test mode is used.
+Map<String, String> _modesFor(String code) => code == 'PAYMENTS' ? const {'OFF': 'Off', 'SANDBOX': 'Sandbox (test cards)', 'PRODUCTION': 'Live (real money)'} : _modes;
+
 class IntegrationsStudio extends ConsumerWidget {
   const IntegrationsStudio({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) => Scaffold(
-        appBar: AppBar(title: const PcdTitle('Connections', sub: 'Toast, OpenTable, Guest 360'), actions: [
+        appBar: AppBar(title: const PcdTitle('Connections', sub: 'Toast, card payments, OpenTable, Guest 360'), actions: [
           IconButton(tooltip: 'Refresh', onPressed: () => ref.invalidate(_intProvider), icon: const Icon(Icons.refresh)),
         ]),
         body: asyncBody(ref.watch(_intProvider), (d) => _Body(d: d), retry: () => ref.invalidate(_intProvider)),
@@ -138,12 +143,14 @@ class _ConnCard extends ConsumerStatefulWidget {
 }
 
 class _ConnCardState extends ConsumerState<_ConnCard> {
+  bool get _switchOnly => widget.p.code == 'PAYMENTS' && widget.store != null;
   late Json settings = {
-    ...widget.p.settings.map((k, v) => MapEntry(k, v)),
+    // a restaurant's own card payment row only switches it on or off; the rest comes from the row above it
+    if (!_switchOnly) ...widget.p.settings.map((k, v) => MapEntry(k, v)),
     if (widget.store != null && widget.p.code == 'TOAST') 'restaurant_guid': '',
     ...asJson(widget.c?['settings']),
   };
-  late String mode = '${widget.c?['mode'] ?? (widget.store == null ? 'SIMULATED' : 'INHERIT')}';
+  late String mode = '${widget.c?['mode'] ?? (widget.store != null ? 'INHERIT' : widget.p.code == 'PAYMENTS' ? 'OFF' : 'SIMULATED')}';
   late int interval = asInt(widget.c?['sync_interval_minutes'], 3);
   bool dirty = false;
 
@@ -157,7 +164,7 @@ class _ConnCardState extends ConsumerState<_ConnCard> {
   Future<void> _save() async {
     if (_errors.isNotEmpty) return;
     final ctx = ref.read(storeContextProvider)!;
-    final r = await act(context, () => ref.read(opApiProvider).saveIntegration(ctx.brandId, widget.store, widget.p.code, mode: mode == 'INHERIT' ? '${widget.inherit?['mode'] ?? 'SIMULATED'}' : mode, settings: settings, interval: widget.p.code == 'OPENTABLE' ? interval : null),
+    final r = await act(context, () => ref.read(opApiProvider).saveIntegration(ctx.brandId, widget.store, widget.p.code, mode: mode == 'INHERIT' ? '${widget.inherit?['mode'] ?? (widget.p.code == 'PAYMENTS' ? 'OFF' : 'SIMULATED')}' : mode, settings: settings, interval: widget.p.code == 'OPENTABLE' ? interval : null),
         done: 'Saved.');
     if (r != null) {
       setState(() => dirty = false);
@@ -213,7 +220,7 @@ class _ConnCardState extends ConsumerState<_ConnCard> {
               Pick<String>(
                 label: 'Mode',
                 value: mode,
-                items: {if (widget.store != null) 'INHERIT': 'Same as all locations', ..._modes},
+                items: {if (widget.store != null) 'INHERIT': 'Same as all locations', ..._modesFor(widget.p.code)},
                 onChanged: (v) => setState(() {
                   mode = v;
                   dirty = true;
@@ -231,7 +238,7 @@ class _ConnCardState extends ConsumerState<_ConnCard> {
                 ),
               JsonFields(
                 data: settings,
-                skip: const {'locations', ...coverKeys, ...menuFilterKeys},
+                skip: const {'locations', 'restaurants', ...coverKeys, ...menuFilterKeys},
                 order: const ['base_url', 'source', 'default_location_id'],
                 touch: () => setState(() => dirty = true),
                 labels: const {
@@ -244,6 +251,7 @@ class _ConnCardState extends ConsumerState<_ConnCard> {
                   'other_payment_guid': 'Toast "other" payment GUID for app payments',
                   'dining_options': 'Toast dining option GUIDs (pickup, delivery, dine-in)',
                   'session_minutes': 'Payment page expires after (minutes)',
+                  'price_check': 'Check the total with Toast before charging the card',
                   'checkout_attaches_payment': 'Toast attaches the payment to the order',
                   'rid': 'OpenTable restaurant ID (RID)',
                   'slot_minutes': 'Time slots every (minutes)',
@@ -275,8 +283,27 @@ class _ConnCardState extends ConsumerState<_ConnCard> {
                     },
                   ),
               ],
-              const Kicker('Keys'),
-              for (final (k, label) in widget.p.secrets)
+              if (widget.p.code == 'PAYMENTS' && !_switchOnly) ...[
+                const Kicker('Payment name of each restaurant'),
+                Text('From the payments page ("Name for apps"), for example prime-29. A restaurant without one can\'t take cards.', style: Theme.of(context).textTheme.bodySmall),
+                const SizedBox(height: 6),
+                for (final st in widget.stores)
+                  Field(
+                    label: '${st['name']}',
+                    value: '${sub(settings, 'restaurants')['${st['id']}'] ?? ''}',
+                    onChanged: (v) {
+                      final m = sub(settings, 'restaurants');
+                      v.trim().isEmpty ? m.remove('${st['id']}') : m['${st['id']}'] = v.trim();
+                      dirty = true;
+                      setState(() {});
+                    },
+                  ),
+                const Kicker('Address for updates'),
+                Text('Give this to the payments page (Apps → PCD):', style: Theme.of(context).textTheme.bodySmall),
+                SelectableText('${QsrConfig.supabaseUrl}/functions/v1/pcd-pay?action=update', style: Theme.of(context).textTheme.bodySmall),
+              ],
+              if (!_switchOnly) const Kicker('Keys'),
+              for (final (k, label) in _switchOnly ? const <(String, String)>[] : widget.p.secrets)
                 ListTile(
                   contentPadding: EdgeInsets.zero,
                   title: Text(label),

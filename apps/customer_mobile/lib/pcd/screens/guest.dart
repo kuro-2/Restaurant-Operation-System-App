@@ -447,7 +447,7 @@ class _GuestProfileState extends ConsumerState<GuestProfileScreen> {
         child: Column(children: [
           link('Rewards card & wallet', () => context.push('/wallet')),
           link('The Cut', () => context.go('/cut')),
-          link('Payment method', () => toast(context, 'You pay on Toast\'s secure page when you order or pay a deposit. Nothing is saved in the app.')),
+          link('Payment method', () => toast(context, 'You pay on a secure payment page when you order or pay a deposit. Nothing is saved in the app.')),
           link(l.signedIn ? 'Sign Out' : 'Log Out', () async {
             // the account (if any), the details, bags and anything else personal on this phone go
             final live = ref.read(liveProvider.notifier);

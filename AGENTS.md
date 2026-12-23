@@ -24,7 +24,9 @@ White-label quick-service-restaurant ordering platform:
   stores, catalog_item_overlays, customer_support_tickets.
 - Toast POS is simulated in `app.pos_handoff` until partner credentials exist. Real Toast calls must go
   through an Edge Function that uses `services/core_api` token-cache rules.
-- Payments go through `PaymentGatewayPort`; only `MockPaymentAdapter` ships until a PSP is chosen.
+- Payments go through the payment service (`supabase/functions/pay`, schema `pay`), which knows nothing about
+  orders or Toast; apps plug in with `_shared/pay_client.ts` (`docs/PAYMENTS.md`). `pcd-pay` is PCD's plug.
+  The Toast checkout (`toast-checkout`) is parked, not removed: don't delete it.
 
 ## Non-negotiable invariants
 1. **Tenant isolation**: every tenant table has `brand_id`, `UNIQUE (brand_id, id)`, composite FKs

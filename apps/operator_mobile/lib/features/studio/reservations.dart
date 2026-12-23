@@ -240,7 +240,7 @@ class ReservationsBoard extends ConsumerWidget {
                 child: Align(
                   alignment: Alignment.centerLeft,
                   child: Text(
-                    'Refund ${formatCents(asInt(refund['amount_cents']))}: ${refund['status'] == 'SUCCEEDED' || refund['status'] == 'NOT_APPLICABLE' ? 'done' : 'waiting on Toast (see Payment issues)'}',
+                    'Refund ${formatCents(asInt(refund['amount_cents']))}: ${refund['status'] == 'SUCCEEDED' || refund['status'] == 'NOT_APPLICABLE' ? 'done' : 'on its way (see Payment issues)'}',
                     style: Theme.of(c).textTheme.bodySmall,
                   ),
                 ),
@@ -249,7 +249,7 @@ class ReservationsBoard extends ConsumerWidget {
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
                 child: Text(
-                  'Deposit not paid yet. The table is held while the guest pays on the Toast link; you can seat them once it\'s paid.',
+                  'Deposit not paid yet. The table is held while the guest pays; you can seat them once it\'s paid.',
                   style: Theme.of(c).textTheme.bodyMedium?.copyWith(color: c.qsr.chili),
                 ),
               ),
@@ -327,8 +327,8 @@ class ReservationsBoard extends ConsumerWidget {
                 const SizedBox(height: 8),
                 Text(
                   keep
-                      ? 'They paid a ${formatCents(depositCents(x))} deposit on Toast. It will be kept (late cancellation).'
-                      : 'They paid a ${formatCents(depositCents(x))} deposit on Toast. Cancelling refunds it to their card; it shows under Payment issues until Toast confirms.',
+                      ? 'They paid a ${formatCents(depositCents(x))} deposit. It will be kept (late cancellation).'
+                      : 'They paid a ${formatCents(depositCents(x))} deposit. Cancelling refunds it to their card; it shows under Payment issues until it is confirmed.',
                   style: Theme.of(c).textTheme.bodyMedium?.copyWith(color: c.qsr.chili),
                 ),
                 if (mayKeep)

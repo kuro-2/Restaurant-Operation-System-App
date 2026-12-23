@@ -136,7 +136,8 @@ export function prepareToastOrder(input: PrepareInput): Prepared {
   // payment
   const total = Math.round(num(order.total_cents, 0));
   const tip = Math.max(0, Math.round(num(order.tip_cents, 0)));
-  if (!checkoutAttachesPayment(toastSettings, input.checkoutSettings)) {
+  // taken by the payment service: Toast has not seen this money, whatever the Toast checkout is set to
+  if (payload.paidOutsideToast === true || !checkoutAttachesPayment(toastSettings, input.checkoutSettings)) {
     const other = str(toastSettings.other_payment_guid) || str(input.checkoutSettings?.other_payment_guid);
     if (isUuid(other)) {
       const srcPay = ((srcCheck.payments as Obj[] | undefined) ?? [])[0] ?? {};

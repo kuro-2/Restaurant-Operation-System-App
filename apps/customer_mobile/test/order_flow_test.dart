@@ -70,6 +70,7 @@ class FakeApi extends Fake implements CustomerApi {
 
   /// Live mode: whether Toast has seen the guest pay.
   bool livePaid = false;
+  final liveProviders = <String?>{}; // whose payment page the app asked for
 
   /// The next place_order commits but its answer never reaches the phone.
   bool dropNextAnswer = false;
@@ -152,9 +153,10 @@ class FakeApi extends Fake implements CustomerApi {
       'session_ref': ref,
       'status': checkoutMode == 'SIMULATED' ? 'CREATED' : 'OPEN',
       'mode': checkoutMode,
+      'provider': checkoutMode == 'SIMULATED' ? 'TOAST_CHECKOUT' : 'PAYMENTS',
       'amount_cents': amount,
       'order_id': orderId,
-      if (checkoutMode != 'SIMULATED') 'checkout_url': 'https://pay.toast.test/$ref',
+      if (checkoutMode != 'SIMULATED') 'checkout_url': 'https://pay.test/$ref',
     };
   }
 
@@ -218,7 +220,8 @@ class FakeApi extends Fake implements CustomerApi {
   }
 
   @override
-  Future<Json> checkoutLive(String sessionRef, String action) async {
+  Future<Json> checkoutLive(String sessionRef, String action, {String? provider}) async {
+    liveProviders.add(provider);
     if (action == 'verify' && livePaid && sessions[sessionRef]!['status'] == 'OPEN') _finalize(sessionRef, 'PAID');
     return {};
   }
@@ -454,11 +457,11 @@ void main() {
     await toCheckout(t);
     await t.tap(payButton());
     await settle(t);
-    expect(find.textContaining('Pay with Toast'), findsOneWidget);
+    expect(find.textContaining('Pay by card'), findsOneWidget);
     // the sheet covers the bottom navigation: a stray tap can't close it mid-payment
     await t.tap(find.text('Home'), warnIfMissed: false);
     await settle(t);
-    expect(find.textContaining('Pay with Toast'), findsOneWidget);
+    expect(find.textContaining('Pay by card'), findsOneWidget);
     expect(find.text('HOME SCREEN'), findsNothing);
     await t.tap(find.text('PAY \$62.00'));
     await settle(t, 15);
@@ -511,7 +514,7 @@ void main() {
     await close(t);
   });
 
-  testWidgets('closing the Toast sheet after paying on Toast still places the order', (t) async {
+  testWidgets('closing the sheet after paying still places the order', (t) async {
     fake.checkoutMode = 'PRODUCTION';
     await openApp(t);
     await tapText(t, 'House Salad');
@@ -525,10 +528,11 @@ void main() {
     expect(find.text('Payment cancelled. Your bag is still here.'), findsNothing);
     expect(find.text('Order placed'), findsWidgets);
     expect(fake.placed, hasLength(1));
+    expect(fake.liveProviders, {'PAYMENTS'});
     await close(t);
   });
 
-  testWidgets('closing before Toast answers keeps the same order and never asks to pay twice', (t) async {
+  testWidgets('closing before the payment is confirmed keeps the same order and never asks to pay twice', (t) async {
     fake.checkoutMode = 'PRODUCTION';
     await openApp(t);
     await tapText(t, 'House Salad');
@@ -551,6 +555,7 @@ void main() {
     await settle(t, 15);
     expect(find.text('Order placed'), findsWidgets);
     expect(fake.placed, hasLength(1));
+    expect(fake.liveProviders, {'PAYMENTS'});
     await close(t);
   });
 
@@ -565,7 +570,7 @@ void main() {
     await t.tap(payButton());
     await settle(t);
     // the replay came back unpaid with no checkout: the app starts a fresh payment, not "Order placed"
-    expect(find.textContaining('Pay with Toast'), findsOneWidget);
+    expect(find.textContaining('Pay by card'), findsOneWidget);
     expect(find.text('Order placed'), findsNothing);
     expect(fake.placed, hasLength(3));
     expect(fake.placed[1]['idempotency_key'], fake.placed[0]['idempotency_key']);

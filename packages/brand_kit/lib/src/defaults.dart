@@ -44,7 +44,7 @@ const _pcd = r'''{
             "nav_home": "Home",
             "nav_order": "Order",
             "nav_reserve": "Reserve",
-            "checkout_note": "Payment is handled by Toast. Your order goes to the kitchen once Toast confirms it.",
+            "checkout_note": "You pay on a secure payment page. Your order goes to the kitchen once the payment is confirmed.",
             "home_greeting": "Good {part}, {first}.",
             "concierge_name": "Prima",
             "membership_name": "The Cut"

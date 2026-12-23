@@ -426,7 +426,7 @@ class _ConciergeState extends ConsumerState<ConciergeScreen> {
         Tx(coverLine(pickCover, (c['party'] as num?)?.toInt() ?? 2, cents), size: 12, c: C.soft, h: 1.45),
         if (pickCover.policy.isNotEmpty) Tx(pickCover.policy, size: 12, c: C.dim, h: 1.45),
         const SizedBox(height: 8),
-        _btn(busyNow ? 'Opening Toast…' : 'Continue to ${pickCover.name} · ${cents(pickCover.totalCents)}', busyNow ? () {} : () => _bookSlot(i, c, pick)),
+        _btn(busyNow ? 'Opening payment…' : 'Continue to ${pickCover.name} · ${cents(pickCover.totalCents)}', busyNow ? () {} : () => _bookSlot(i, c, pick)),
       ],
     ];
   }
@@ -474,7 +474,7 @@ class _ConciergeState extends ConsumerState<ConciergeScreen> {
           const SizedBox(height: 6),
           Tx('${c['spot']}', size: 16, w: w6),
           const SizedBox(height: 6),
-          Tx('The live menu, paid through Toast. ${l.isMember ? 'You earn ${l.earnRate} ${l.pointsLabel == 'points' ? 'point' : l.pointsLabel} per \$1.' : ''}', size: 12, c: C.dim),
+          Tx('The live menu, paid by card. ${l.isMember ? 'You earn ${l.earnRate} ${l.pointsLabel == 'points' ? 'point' : l.pointsLabel} per \$1.' : ''}', size: 12, c: C.dim),
           const SizedBox(height: 10),
           _btn('Open the Menu', () => context.go(storeId == null ? '/order' : '/order?store=$storeId')),
         ]));

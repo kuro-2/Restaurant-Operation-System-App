@@ -64,7 +64,7 @@ const pcdSlides = [
 // ---------------------------------------------------------------------------------------------
 //
 // THE COVER RULE (decided by PCD): when a booking carries a cover — a per-guest deposit, a
-// party-size or date/holiday cover, or a ticketed event — the guest pays on Toast's hosted page
+// party-size or date/holiday cover, or a ticketed event — the guest pays on the secure payment page
 // first, the table is held meanwhile, and the OpenTable booking is made only after Toast confirms
 // the payment (refunded automatically if OpenTable then says no). No cover: straight to OpenTable.
 
@@ -233,7 +233,7 @@ String depositStatus(Map<String, dynamic> r) {
   };
 }
 
-/// One line about a reservation's deposit for its card ("Deposit $50.00 paid on Toast.").
+/// One line about a reservation's deposit for its card ("Deposit $50.00 paid.").
 /// Empty when there is no deposit.
 String depositLine(Map<String, dynamic> r, String Function(num) money) {
   final c = reservationCover(r);
@@ -247,7 +247,7 @@ String depositLine(Map<String, dynamic> r, String Function(num) money) {
     'REFUNDED' => '$a refunded$back.',
     'FORFEITED' => '$a kept under the cancellation policy.',
     'VOID' => '$a was not charged.',
-    _ => '$a paid on Toast.${c.policy.isNotEmpty ? ' ${c.policy}' : ''}',
+    _ => '$a paid.${c.policy.isNotEmpty ? ' ${c.policy}' : ''}',
   };
 }
 
@@ -274,7 +274,7 @@ int asPartySize(Map<String, dynamic> r) => _cents(r['party_size']) < 1 ? 1 : _ce
 String coverLine(Cover c, int party, String Function(num) money) {
   if (!c.any) return 'No deposit needed. You\'re booked as soon as OpenTable confirms.';
   final each = c.perGuestCents > 0 && party > 1 ? ' (${money(c.perGuestCents)} × $party guests)' : '';
-  return '${c.name} ${money(c.totalCents)}$each, paid on Toast\'s secure page. We hold your table while you pay, then book it on OpenTable.';
+  return '${c.name} ${money(c.totalCents)}$each, paid on a secure payment page. We hold your table while you pay, then book it on OpenTable.';
 }
 
 /// What a booking call (or a re-read of it) means for the guest.
@@ -327,7 +327,7 @@ bool canCancelReservation(Map<String, dynamic> r, {DateTime? now}) {
 bool canChangeReservation(Map<String, dynamic> r, {DateTime? now}) =>
     const {'REQUESTED', 'CONFIRMED'}.contains(r['status']) && _ahead(r, now ?? DateTime.now()) && !reservationCover(r).any;
 
-/// A Toast checkout the guest can still finish for a 'Deposit due' reservation.
+/// A checkout the guest can still finish for a 'Deposit due' reservation.
 Map<String, dynamic>? openCheckout(Map<String, dynamic> r) {
   if (r['status'] != 'PENDING_PAYMENT' || r['checkout'] is! Map) return null;
   final c = Map<String, dynamic>.from(r['checkout'] as Map);

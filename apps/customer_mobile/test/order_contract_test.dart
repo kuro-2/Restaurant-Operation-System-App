@@ -134,11 +134,11 @@ void main() {
   });
 
   test('payment_state lines', () {
-    expect(paymentLine('PAID'), 'Paid through Toast.');
+    expect(paymentLine('PAID'), 'Paid by card.');
     expect(paymentLine('PAY_AT_COUNTER'), contains('at the counter'));
     expect(paymentLine('REFUNDED'), contains('Refunded'));
     expect(paymentLine('NOTHING_DUE'), contains('Nothing to pay'));
-    expect(paymentLine('AWAITING_PAYMENT'), contains('Waiting for Toast'));
+    expect(paymentLine('AWAITING_PAYMENT'), contains('Waiting for your payment'));
   });
 }
 

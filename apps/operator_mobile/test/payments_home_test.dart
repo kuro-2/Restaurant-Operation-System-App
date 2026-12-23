@@ -55,6 +55,10 @@ void main() {
     // r1 (manual) + the mismatch with no refund; r2 runs by itself, the late payment is refunded
     expect(paymentIssueCount(_issues()), 2);
     expect(refundRunsByItself({'method': 'TOAST_API', 'psp': 'PENDING', 'note': 'Toast said no'}), isFalse);
+    // card payments: the money goes back by itself, but an order that reached Toast is still voided there by hand
+    expect(refundRunsByItself({'method': 'PAY_API', 'psp': 'PENDING', 'toast': 'NOT_APPLICABLE'}), isTrue);
+    expect(refundRunsByItself({'method': 'PAY_API', 'psp': 'PENDING', 'toast': 'PENDING'}), isFalse);
+    expect(refundRunsByItself({'method': 'PAY_API', 'psp': 'SUCCEEDED', 'toast': 'PENDING'}), isFalse);
   });
 
   group('Payment issues screen', () {
@@ -62,14 +66,25 @@ void main() {
       await pumpKitchen(tester, const PaymentIssuesScreen(), api: FakeApi(issuesData: _issues()), size: const Size(420, 1400));
       expect(find.text('#101 · Rachel'), findsOneWidget);
       expect(find.text('Booking · Ben Ray'), findsOneWidget);
-      expect(find.text('Toast is refunding'), findsOneWidget);
+      expect(find.text('On its way to the card'), findsOneWidget);
       expect(find.text('Done in Toast'), findsOneWidget); // only the manual one
       expect(find.textContaining('OpenTable could not book'), findsOneWidget);
       expect(find.textContaining('Order · \$30.00'), findsOneWidget);
       expect(find.text('Refund queued'), findsOneWidget);
       expect(find.textContaining('asked \$40.00, paid \$35.00'), findsOneWidget);
-      expect(find.text('Refund it in Toast'), findsOneWidget);
+      expect(find.text('Needs a refund'), findsOneWidget);
       expect(find.textContaining('2 orders are waiting for the guest to pay'), findsOneWidget);
+    });
+
+    testWidgets('a card refund that failed is marked as refunded, not done in Toast', (tester) async {
+      final d = _issues();
+      final r = asJson(asJsonList(d['refunds_to_finish']).first);
+      d['refunds_to_finish'] = [{...r, 'method': 'MANUAL', 'provider': 'PAYMENTS'}];
+      await pumpKitchen(tester, const PaymentIssuesScreen(), api: FakeApi(issuesData: d), size: const Size(420, 1400));
+      expect(find.text('Done in Toast'), findsNothing);
+      await tester.tap(find.text('Mark as refunded'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('payments team'), findsWidgets);
     });
 
     testWidgets('"Done in Toast" sends the optional Toast reference', (tester) async {

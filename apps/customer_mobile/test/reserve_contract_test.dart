@@ -96,7 +96,7 @@ void main() {
           };
       expect(reservationCover(r('PAID')).name, 'Table deposit');
       expect(depositStatus(r('PAID')), 'PAID');
-      expect(depositLine(r('PAID'), cents), 'Table deposit \$50.00 paid on Toast. Cancel by Fri, Jan 15 at 8:00 PM for a full refund.');
+      expect(depositLine(r('PAID'), cents), 'Table deposit \$50.00 paid. Cancel by Fri, Jan 15 at 8:00 PM for a full refund.');
       expect(depositLine(r('DUE'), cents), 'Table deposit \$50.00 due.');
       expect(depositLine(r('REFUND_PENDING'), cents), contains('refund is on its way'));
       expect(depositLine(r('REFUNDED', refund: {'amount_cents': 2500}), cents), 'Table deposit \$50.00 refunded (\$25.00).');
@@ -206,7 +206,7 @@ void main() {
     expect(find.textContaining('The deposit for this time changed to \$60'), findsOneWidget);
     expect(fake.calls.where((c) => c == 'availability').length, greaterThan(before), reason: 'fresh times and covers');
     expect(pill('PICK A TIME'), findsOneWidget, reason: 'the guest picks again and sees the new amount');
-    expect(find.textContaining('Pay with Toast'), findsNothing);
+    expect(find.textContaining('Pay by card'), findsNothing);
     await done(t);
   });
 
@@ -229,7 +229,7 @@ void main() {
     };
     await pumpPcd(t, const ReserveScreen(), live: Live(userId: 'u1', reservations: [r]));
     expect(find.text('RUNNING LATE'), findsOneWidget);
-    expect(find.textContaining('Table deposit \$50.00 paid on Toast. It\'s less than 24 hours away'), findsOneWidget);
+    expect(find.textContaining('Table deposit \$50.00 paid. It\'s less than 24 hours away'), findsOneWidget);
     expect(find.textContaining('about 10 minutes away'), findsOneWidget);
     await t.tap(find.text('MANAGE'));
     await settle(t);

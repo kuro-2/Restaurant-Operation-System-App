@@ -78,7 +78,7 @@ void main() {
 
     await t.tap(pill('CONTINUE TO DEPOSIT'));
     await settle(t);
-    expect(find.textContaining('Pay with Toast'), findsOneWidget);
+    expect(find.textContaining('Pay by card'), findsOneWidget);
     await t.tap(find.text('CARD DECLINED (TEST)'));
     await settle(t);
     await t.tap(find.text('CLOSE'));

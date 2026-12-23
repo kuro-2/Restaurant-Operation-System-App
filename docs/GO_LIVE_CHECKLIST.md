@@ -15,7 +15,8 @@ What each one needs beyond keys:
 |---|---|---|
 | Toast menu read | Yes: Menus v2, metadata, Stock v1, discounts (standard read-only API). | Nothing extra. Time-of-day menu availability is not applied yet (database change). |
 | Toast order write | Code ready (validated payload, no duplicate tickets). | **Toast partner certification for Orders API write** — PCD's standard access is read-only. Dining option and "Other" payment GUIDs per restaurant. |
-| Toast hosted checkout | Adapter only (all paths and fields are settings). | **A real hosted-checkout contract**: Toast publishes none for third parties. Get it from Toast's partner team, or choose a payment provider whose page posts the payment back to Toast, then enter its paths and fields. Refund path too. |
+| Card payments (Stripe) | Code ready, tested against a stand-in for Stripe. See [PAYMENTS.md](PAYMENTS.md). | Try every outcome with Stripe's test cards first. Then the live keys, each restaurant's Stripe form, and Toast's "other" payment GUID per restaurant. |
+| Toast hosted checkout (parked) | Adapter only (all paths and fields are settings). | **A real hosted-checkout contract**: Toast publishes none for third parties. Get it from Toast's partner team, or choose a payment provider whose page posts the payment back to Toast, then enter its paths and fields. Refund path too. |
 | Toast loyalty endpoint | Off (answers 503). | **Toast Loyalty partner program** certification; confirm how Toast signs these calls, then switch on with `loyalty_enabled`. |
 | OpenTable booking + sync | Code ready (slot lock with slot token, no duplicate bookings, full state map). | **OpenTable partner approval** for the Booking and Sync APIs, and the **real paths from OpenTable's partner docs** entered in Connections (in Live the guessed defaults are refused). |
 
@@ -27,9 +28,10 @@ See [INTEGRATIONS.md](INTEGRATIONS.md).
 
 | What | Where it goes | Notes |
 |---|---|---|
-| **Supabase CLI sign-in** (account that owns the project) | Run `supabase login`, then `tools\deploy_functions.ps1` | One time. Deploys the 7 server functions that talk to Toast and OpenTable. |
+| **Supabase CLI sign-in** (account that owns the project) | Run `supabase login`, then `tools\deploy_functions.ps1` | One time. Deploys the 10 server functions (Toast, OpenTable, payments). |
 | **Toast partner API access**: client ID, secret, webhook secret; each restaurant's GUID | PCD Kitchen → App studio → Connections → Toast POS | Apply through Toast's partner program; each restaurant grants access. Reading menus works with standard access; **writing orders needs Toast's partner certification**. Webhook address: `…/functions/v1/toast-webhook?brand=<brand slug>` (the `?brand=` part is required). |
-| **Hosted checkout contract** (paths, fields, keys, webhook secret, refund path) | Connections → Toast hosted checkout | Toast publishes no hosted-checkout API for third parties: agree one with Toast's partner team or pick a payment provider that posts payments back to Toast. Until then, Live payments cannot start. |
+| **Stripe keys and webhook secrets** (test, then live) | Supabase → Edge Functions → Secrets | Names and events are in [PAYMENTS.md](PAYMENTS.md). Never in chat, email or the repo. |
+| **Hosted checkout contract** (paths, fields, keys, webhook secret, refund path) | Connections → Toast hosted checkout | Toast publishes no hosted-checkout API for third parties: agree one with Toast's partner team or pick a payment provider that posts payments back to Toast. Not needed while card payments go through Stripe. |
 | **OpenTable partner API**: client ID and secret; each restaurant's RID; the API paths from OpenTable's partner docs | Connections → OpenTable | Choose the sync interval (2–4 minutes) per restaurant. In Live the paths must be entered (the built-in defaults are a guess). |
 | **Function secrets** (optional) | `supabase secrets set` | `TOAST_WEBHOOK_SECRET` only if the webhook secret is not stored on the Toast connection; `OT_AVAILABILITY_PER_IP_PER_MIN` / `OT_AVAILABILITY_PER_BRAND_PER_MIN` to change the availability rate limits (defaults 30 and 300). |
 | **Nexora**: `RESERVATIONS_INBOUND_TOKEN` set in Nexora, Snowflake migration run, Nexora store ID per restaurant | Nexora + Connections → Nexora Guest 360 | Nexora branch `feature/guest360-app-inbound` (in `D:\nexora_app`) must be merged and deployed first. |

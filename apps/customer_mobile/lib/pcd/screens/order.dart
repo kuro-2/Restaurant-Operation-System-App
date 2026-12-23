@@ -88,13 +88,13 @@ bool payAtCounterUpFront(BootData? b, String storeId) => storeCheckoutState(b, s
 
 /// What place_order / get_order say about the money (payment_state).
 String paymentStateLine(Json o) => switch ('${o['payment_state'] ?? ''}') {
-      'PAID' => 'Paid through Toast.',
+      'PAID' => 'Paid by card.',
       'PAY_AT_COUNTER' => 'You pay at the counter when you pick it up.',
-      'AWAITING_PAYMENT' => 'Waiting for Toast to confirm your payment.',
+      'AWAITING_PAYMENT' => 'Waiting for your payment to be confirmed.',
       'REFUNDED' => 'Refunded to your card.',
       'NOT_PAID' => 'Not paid. Nothing was charged.',
       'NOTHING_DUE' => 'Nothing to pay on this order.',
-      _ => 'Paid through Toast.',
+      _ => 'Paid by card.',
     };
 
 /// The first pickup time a closed restaurant offers ("Tomorrow · 11:00 AM"), or null.
@@ -422,7 +422,7 @@ class _OrderState extends ConsumerState<OrderScreen> {
       final base = {
         ..._payload(),
         'expected_total_cents': q['total_cents'],
-        'payment': counter ? {'method': 'PAY_AT_COUNTER', 'method_label': 'Pay at the counter'} : {'method_label': 'Toast checkout'},
+        'payment': counter ? {'method': 'PAY_AT_COUNTER', 'method_label': 'Pay at the counter'} : {'method_label': 'Card payment'},
       };
       var o = await api.placeOrder({...base, 'idempotency_key': bag.checkoutKey});
       var checkout = _checkoutOf(o);
@@ -440,7 +440,7 @@ class _OrderState extends ConsumerState<OrderScreen> {
           throw const QsrApiException('We couldn\'t open the payment page. Nothing was charged. Please try again.');
         }
         bagN.setPending({'order_id': o['id'], 'store_id': store, 'title': title, 'checkout': checkout, 'order': ({...o}..remove('checkout'))});
-        final cs = await runToastCheckout(context, checkout, title: title);
+        final cs = await runCheckout(context, checkout, title: title);
         if (!mounted) return; // the saved pending order is checked when the screen opens again
         _settle(o, cs, store);
         return;
@@ -466,7 +466,7 @@ class _OrderState extends ConsumerState<OrderScreen> {
     }
   }
 
-  /// Acts on what Toast said about an order's payment.
+  /// Acts on how an order's payment ended.
   void _settle(Json o, Json? cs, String store) {
     switch (payOutcome(cs)) {
       case PayOutcome.paid:
@@ -487,7 +487,7 @@ class _OrderState extends ConsumerState<OrderScreen> {
                 };
         });
       case PayOutcome.unsure:
-        // Toast hasn't answered yet: keep the same order (and key) and never ask to pay twice.
+        // no answer yet: keep the same order (and key) and never ask to pay twice.
         setState(() {
           err = null;
           pendingNote = cs?['still_open'] == true && cs?['message'] != null ? '${cs!['message']}' : null;
@@ -510,8 +510,8 @@ class _OrderState extends ConsumerState<OrderScreen> {
     _track(o);
   }
 
-  /// Checks an order whose payment Toast had not confirmed. With [reopen] the payment sheet comes
-  /// back (to finish paying, or to see Toast's answer).
+  /// Checks an order whose payment wasn't confirmed yet. With [reopen] the payment sheet comes
+  /// back (to finish paying, or to see how it ended).
   Future<void> _checkPending({bool reopen = true}) async {
     final p = bag.pending;
     if (p == null || busy) return;
@@ -524,7 +524,7 @@ class _OrderState extends ConsumerState<OrderScreen> {
       var cs = await recheckCheckout(checkout);
       if (!mounted) return;
       if (payOutcome(cs) == PayOutcome.unsure && reopen) {
-        cs = await runToastCheckout(context, cs, title: '${p['title'] ?? 'Your order'}') ?? cs;
+        cs = await runCheckout(context, cs, title: '${p['title'] ?? 'Your order'}') ?? cs;
         if (!mounted) return;
       }
       final o = p['order'] is Map ? asJson(p['order']) : <String, dynamic>{'id': p['order_id']};
@@ -1363,7 +1363,7 @@ class _OrderState extends ConsumerState<OrderScreen> {
             const SizedBox(height: 4),
             Semantics(
               liveRegion: true,
-              child: Tx(pendingNote ?? 'You started paying for this order on Toast. We\'re waiting for Toast to confirm it, so you won\'t be charged twice.', size: 13, c: C.mute, h: 1.45),
+              child: Tx(pendingNote ?? 'You started paying for this order. We\'re waiting for the payment to be confirmed, so you won\'t be charged twice.', size: 13, c: C.mute, h: 1.45),
             ),
             const SizedBox(height: 10),
             Pill(busy ? 'Checking…' : 'Check payment', h: 44, size: 12, w: w7, ls: 1, onTap: busy ? null : () => _checkPending()),
@@ -1543,7 +1543,7 @@ class _OrderState extends ConsumerState<OrderScreen> {
       Tx(
         counterOk
             ? 'Online payment isn\'t on at ${venue.name} right now. Your order goes to the kitchen now and you pay at the counter when you pick it up.'
-            : cfg.text('checkout_note', 'Payment is handled by Toast. Your order goes to the kitchen once Toast confirms it.'),
+            : cfg.text('checkout_note', 'You pay on a secure payment page. Your order goes to the kitchen once the payment is confirmed.'),
         size: 12,
         c: C.dim,
         h: 1.45,
@@ -1553,7 +1553,7 @@ class _OrderState extends ConsumerState<OrderScreen> {
       if (counterOk)
         Pill(busy ? 'Working…' : 'Place Order · Pay ${cents((q['total_cents'] as num?) ?? 0)} at the Counter', onTap: busy || blocked ? null : () => _place(q, counter: true))
       else
-        Pill(busy ? 'Working…' : 'Pay ${cents((q['total_cents'] as num?) ?? 0)} with Toast', onTap: busy || blocked ? null : () => _place(q)),
+        Pill(busy ? 'Working…' : 'Pay ${cents((q['total_cents'] as num?) ?? 0)}', onTap: busy || blocked ? null : () => _place(q)),
     ]);
   }
 

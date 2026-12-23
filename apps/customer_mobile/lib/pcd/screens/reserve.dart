@@ -52,7 +52,7 @@ Future<Json> _reread(WidgetRef ref, Json r) async {
   return fresh.isEmpty ? r : fresh;
 }
 
-/// Books a table the PCD way. With a cover: Toast hosted checkout first, OpenTable after Toast
+/// Books a table the PCD way. With a cover: payment first, OpenTable after it
 /// confirms. Without: straight to OpenTable. Waits a little for OpenTable when it answers later.
 Future<TableBooking> bookTable(BuildContext context, WidgetRef ref, Json payload, {required String title}) async {
   final live = ref.read(liveProvider.notifier);
@@ -66,7 +66,7 @@ Future<TableBooking> bookTable(BuildContext context, WidgetRef ref, Json payload
     final co = res['checkout'] is Map ? asJson(res['checkout']) : null;
     if (co == null) return TableBooking(BookingState.failed, res, message: 'We couldn\'t open the payment page. Nothing was charged. Please try again.');
     if (!context.mounted) return TableBooking(st, res);
-    final pay = await runToastCheckout(context, co, title: title);
+    final pay = await runCheckout(context, co, title: title);
     paid = pay?['status'] == 'PAID';
     try {
       res = await _reread(ref, res);
@@ -90,7 +90,7 @@ Future<TableBooking> bookTable(BuildContext context, WidgetRef ref, Json payload
     } catch (_) {}
     st = bookingState(res);
   }
-  if (paid && st == BookingState.payment) st = BookingState.requested; // Toast took it; the booking is on its way
+  if (paid && st == BookingState.payment) st = BookingState.requested; // paid; the booking is on its way
   await live.refresh(quiet: true);
   return TableBooking(st, res, paid: paid, message: (res['failure_reason'] as String?)?.trim().isNotEmpty == true ? res['failure_reason'] as String : null);
 }
@@ -241,7 +241,7 @@ class _BookingCardState extends ConsumerState<BookingCard> {
     final r = res;
     final co = r == null ? null : openCheckout(r);
     if (r == null || co == null) return;
-    final cs = await runToastCheckout(context, co, title: '${reservationCover(r).name} · ${r['store_name']} · ${r['local_time']}');
+    final cs = await runCheckout(context, co, title: '${reservationCover(r).name} · ${r['store_name']} · ${r['local_time']}');
     await ref.read(liveProvider.notifier).refresh(quiet: true);
     if (!mounted) return;
     toast(context, switch (payOutcome(cs)) {
@@ -401,7 +401,7 @@ class _BookingCardState extends ConsumerState<BookingCard> {
     String deposit() {
       final exp = DateTime.tryParse('${r?['hold_expires_at'] ?? co?['expires_at'] ?? ''}')?.toLocal();
       final left = exp?.difference(DateTime.now()).inMinutes;
-      return '${cover.name} ${cents(cover.totalCents)} due${left != null && left >= 0 ? ' · held ${left < 1 ? 'for under a minute' : 'for $left more min'}' : ''}. Your table is booked on OpenTable once Toast confirms it.';
+      return '${cover.name} ${cents(cover.totalCents)} due${left != null && left >= 0 ? ' · held ${left < 1 ? 'for under a minute' : 'for $left more min'}' : ''}. Your table is booked on OpenTable once the payment is confirmed.';
     }
 
     final eta = r == null ? '' : etaLine(r);
@@ -1518,7 +1518,7 @@ class _ReserveState extends ConsumerState<ReserveScreen> {
       if (err != null) Padding(padding: const EdgeInsets.only(top: 14), child: Semantics(liveRegion: true, child: Tx(err!, size: 13, c: C.red, align: TextAlign.center, h: 1.45))),
       gap,
       Pill(
-        busy ? (cover.any ? 'Opening Toast…' : 'Booking…') : (slot == null ? 'Pick a Time' : quoting ? 'Checking…' : (cover.any ? 'Continue to ${cover.name} · ${cents(cover.totalCents)}' : (replacing != null ? 'Change to ${_dayLabel(day)} · $slotLabel' : 'Confirm · ${_dayLabel(day)} · $slotLabel'))),
+        busy ? (cover.any ? 'Opening payment…' : 'Booking…') : (slot == null ? 'Pick a Time' : quoting ? 'Checking…' : (cover.any ? 'Continue to ${cover.name} · ${cents(cover.totalCents)}' : (replacing != null ? 'Change to ${_dayLabel(day)} · $slotLabel' : 'Confirm · ${_dayLabel(day)} · $slotLabel'))),
         onTap: busy || quoting || slot == null ? null : _confirm,
       ),
     ]);

@@ -96,7 +96,7 @@ void main() {
     expect(find.textContaining('Not booked'), findsWidgets);
     expect(find.text('OpenTable could not hold that table.'), findsOneWidget);
     expect(find.textContaining('your refund is on its way'), findsOneWidget);
-    expect(find.textContaining('paid on Toast'), findsNothing);
+    expect(find.textContaining('50.00 paid.'), findsNothing);
     expect(find.text('Add to calendar'), findsNothing);
     await done(t);
   });

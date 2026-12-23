@@ -137,8 +137,26 @@ void main() {
 
     Finder field(String label) => find.widgetWithText(TextFormField, label);
 
-    testWidgets('OpenTable: deposit, rule and event are saved as cents', (tester) async {
+    testWidgets('Card payments: restaurant names, no simulated mode, a location only switches', (tester) async {
       final api = await open(tester, 1);
+      expect(find.text('Access key'), findsOneWidget);
+      expect(find.textContaining('/functions/v1/pcd-pay?action=update'), findsOneWidget);
+      await tester.enterText(field('Prime 29'), ' prime-29 ');
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pumpAndSettle();
+      final sent = api.args['saveIntegration:PAYMENTS']![2] as Json;
+      expect(sent, {'session_minutes': 15, 'price_check': true, 'restaurants': {'s1': 'prime-29'}});
+
+      await tester.tap(find.text('All locations (defaults)').at(1)); // close it, open the restaurant's own
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Prime 29').at(1));
+      await tester.pumpAndSettle();
+      expect(find.text('Access key'), findsNothing);
+    });
+
+    testWidgets('OpenTable: deposit, rule and event are saved as cents', (tester) async {
+      final api = await open(tester, 2);
       expect(find.text('Deposit per guest'), findsOneWidget);
       expect(tester.widget<EditableText>(find.descendant(of: field('Deposit per guest'), matching: find.byType(EditableText))).controller.text, '10');
       await tester.enterText(field('Deposit per guest'), '25.50');
@@ -183,7 +201,7 @@ void main() {
     });
 
     testWidgets('OpenTable: a typo in an amount blocks the save', (tester) async {
-      await open(tester, 1);
+      await open(tester, 2);
       await tester.enterText(field('Deposit per guest'), '1.2.3');
       await tester.pumpAndSettle();
       expect(find.textContaining('Deposit per guest must be an amount'), findsOneWidget);

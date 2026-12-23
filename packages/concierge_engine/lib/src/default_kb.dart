@@ -429,7 +429,7 @@ const pcdDefaultKnowledge = <String, dynamic>{
       'id': 'payments',
       'tags': ['payment', 'pay', 'card', 'apple pay'],
       'questions': ['how do I pay', 'payment methods', 'is checkout secure', 'apple pay'],
-      'answer': 'Checkout runs on Toast\'s secure hosted payment page: cards, Apple Pay and Google Pay. Your order goes to the kitchen only after Toast confirms the payment.',
+      'answer': 'You pay on a secure payment page with a card, Apple Pay or Google Pay. Your order goes to the kitchen only after the payment is confirmed.',
     },
     {
       'id': 'points_how',

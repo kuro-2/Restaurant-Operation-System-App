@@ -118,7 +118,7 @@ void main() {
     await tester.ensureVisible(find.widgetWithText(ListTile, 'Cancel booking'));
     await tester.tap(find.widgetWithText(ListTile, 'Cancel booking'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('\$80.00 deposit on Toast'), findsOneWidget);
+    expect(find.textContaining('\$80.00 deposit'), findsOneWidget);
     await tester.tap(find.text('Keep the deposit'));
     await tester.pumpAndSettle();
     expect(find.textContaining('It will be kept'), findsOneWidget);

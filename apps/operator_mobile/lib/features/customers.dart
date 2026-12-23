@@ -95,7 +95,7 @@ class _Refunds extends ConsumerWidget {
       return ListView(padding: const EdgeInsets.all(12), children: [
         Text(
           open == 0
-              ? 'A refund shows as refunded only once Toast confirms it.'
+              ? 'A refund shows as refunded only once it is confirmed.'
               : '$open refund${open == 1 ? '' : 's'} still need finishing in Toast. Do it there, then tap "Done in Toast".',
           style: tt.bodySmall,
         ),

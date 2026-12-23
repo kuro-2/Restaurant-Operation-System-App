@@ -245,18 +245,19 @@ class CustomerApi {
   // ---------- app settings (branding, holiday themes, content, concierge, features) ----------
   Future<Json> appConfig() async => asJson(await _rpc<Object?>('app_config', {'p_brand_id': brandId}));
 
-  // ---------- Toast hosted checkout ----------
+  // ---------- online checkout ----------
   Future<Json> checkoutStatus(String sessionRef) async => asJson(await _rpc<Object?>('checkout_status', {'p_session_ref': sessionRef}));
 
-  /// Simulated checkouts only (the Toast sandbox stand-in). outcome: PAID, DECLINED or CANCELLED.
+  /// Simulated checkouts only (the test stand-in). outcome: PAID, DECLINED or CANCELLED.
   Future<Json> checkoutSimulate(String sessionRef, String outcome) async =>
       asJson(await _rpc<Object?>('checkout_simulate', {'p_session_ref': sessionRef, 'p_outcome': outcome}));
 
   Future<Json> checkoutCancel(String sessionRef) async => asJson(await _rpc<Object?>('checkout_cancel', {'p_session_ref': sessionRef}));
 
-  /// Live checkouts: opens (action create) or re-checks with Toast (action verify) through the toast-checkout function.
-  Future<Json> checkoutLive(String sessionRef, String action) => guard(() async {
-        final r = await _client.functions.invoke('toast-checkout', body: {'action': action, 'session_ref': sessionRef});
+  /// Live checkouts: opens the payment page (action create) or asks the provider again (action verify).
+  /// [provider] is the checkout's own: PAYMENTS (the payment service) or TOAST_CHECKOUT.
+  Future<Json> checkoutLive(String sessionRef, String action, {String? provider}) => guard(() async {
+        final r = await _client.functions.invoke(provider == 'PAYMENTS' ? 'pcd-pay' : 'toast-checkout', body: {'action': action, 'session_ref': sessionRef});
         final d = asJson(r.data);
         if (d['error'] is String) throw QsrApiException(d['error'] as String);
         return d;

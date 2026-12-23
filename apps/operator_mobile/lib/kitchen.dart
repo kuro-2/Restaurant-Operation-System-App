@@ -218,9 +218,9 @@ RefundStage refundStage(Json r) {
 
 String refundStageLabel(RefundStage s) => switch (s) {
       RefundStage.done => 'Refunded',
-      RefundStage.requested => 'Refund requested · waiting on Toast',
+      RefundStage.requested => 'Refund requested · on its way',
       RefundStage.finishInToast => 'Refund requested · finish it in Toast',
-      RefundStage.failed => 'Refund did not go through · redo it in Toast',
+      RefundStage.failed => 'Refund did not go through',
       RefundStage.points => 'Points added',
     };
 
@@ -249,8 +249,8 @@ String refundDoneMessage(Json row) {
     RefundStage.done => 'Refunded. The guest gets the money back on their card.',
     RefundStage.points => 'Points added to the guest\'s account.',
     RefundStage.finishInToast => 'Refund requested. Finish it in Toast, then tap "Done in Toast" in Guests → Refunds.',
-    RefundStage.failed => 'The refund did not go through. Please redo it in Toast.',
-    RefundStage.requested => 'Refund requested. It shows as refunded once Toast confirms.',
+    RefundStage.failed => 'The refund did not go through. See Payment issues.',
+    RefundStage.requested => 'Refund requested. It shows as refunded once it is confirmed.',
   };
 }
 

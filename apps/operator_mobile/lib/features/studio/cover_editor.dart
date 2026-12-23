@@ -247,7 +247,7 @@ class _CoverSettingsEditorState extends State<CoverSettingsEditor> {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       const Kicker('Cover charge'),
       const SizedBox(height: 6),
-      Text('Bookings with a cover pay on Toast first; OpenTable is booked once paid. No cover = straight to OpenTable.', style: tt.bodySmall),
+      Text('Bookings with a cover pay first; OpenTable is booked once paid. No cover = straight to OpenTable.', style: tt.bodySmall),
       const SizedBox(height: 10),
       MoneyField(label: 'Deposit per guest', m: s, k: 'deposit_cents_per_guest', touch: _touch, helper: '0 = no deposit on ordinary nights'),
       WholeField(label: 'Deposit from party size', m: s, k: 'deposit_min_party', touch: _touch, helper: 'Smaller parties book without a deposit. Empty = every party.'),
@@ -275,7 +275,7 @@ class _CoverSettingsEditorState extends State<CoverSettingsEditor> {
         });
         _changed();
       }),
-      Text('Booked with the event picked; the ticket price is paid on Toast per guest.', style: tt.bodySmall),
+      Text('Booked with the event picked; the ticket price is paid per guest.', style: tt.bodySmall),
       const SizedBox(height: 8),
       for (var i = 0; i < events.length; i++) _eventCard(context, itemAt(events, i), () {
         events.removeAt(i);

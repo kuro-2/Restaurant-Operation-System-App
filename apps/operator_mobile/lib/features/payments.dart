@@ -1,5 +1,5 @@
 // Payment issues: money that needs a person (op_payment_issues). Refunds waiting to be finished
-// in Toast ("Done in Toast" records it, with Toast's reference if staff have one), payments that
+// in Toast ("Done in Toast" records it, with a reference if staff have one), payments that
 // arrived after the checkout had closed, and payments for the wrong amount. Both of the last two
 // are refunded automatically; this screen says where that refund is.
 import 'package:api_contracts/api_contracts.dart';
@@ -12,8 +12,12 @@ import '../roles.dart';
 import '../state.dart';
 import '../widgets.dart';
 
-/// Toast is refunding this one by itself (refund through the checkout contract, no error yet).
-bool refundRunsByItself(Json r) => r['method'] == 'TOAST_API' && r['psp'] == 'PENDING' && (r['note'] ?? '') == '';
+/// The money is going back to the card by itself, with no error and nothing left to do in Toast.
+bool refundRunsByItself(Json r) =>
+    (r['method'] == 'TOAST_API' || (r['method'] == 'PAY_API' && r['toast'] != 'PENDING')) && r['psp'] == 'PENDING' && (r['note'] ?? '') == '';
+
+/// Paid through the payment service (Stripe): the card side never happens in Toast.
+bool _paidOutsideToast(Json r) => r['provider'] == 'PAYMENTS';
 
 /// How many issues need someone to act: refunds to finish by hand, plus late / wrong-amount
 /// payments that have no refund queued.
@@ -65,7 +69,7 @@ class PaymentIssuesScreen extends ConsumerWidget {
             ]),
             if (waiting > 0) ...[
               const SizedBox(height: 8),
-              Text('$waiting order${waiting == 1 ? ' is' : 's are'} waiting for the guest to pay on Toast. They reach the board once paid.', style: tt.bodySmall),
+              Text('$waiting order${waiting == 1 ? ' is' : 's are'} waiting for the guest to pay. They reach the board once paid.', style: tt.bodySmall),
             ],
             const SectionTitle('Refunds to finish'),
             if (refunds.isEmpty) Text('Nothing to finish. Every refund is done.', style: tt.bodyMedium),
@@ -106,7 +110,7 @@ class _MoneyRow extends StatelessWidget {
         child: ListTile(
           title: Text(title),
           subtitle: Text(sub),
-          trailing: QsrBadge(refunded ? 'Refund queued' : 'Refund it in Toast', tone: refunded ? QsrTone.neutral : QsrTone.chili),
+          trailing: QsrBadge(refunded ? 'Refund queued' : 'Needs a refund', tone: refunded ? QsrTone.neutral : QsrTone.chili),
         ),
       );
 }
@@ -140,9 +144,9 @@ class _RefundRow extends ConsumerWidget {
           Align(
             alignment: Alignment.centerRight,
             child: auto
-                ? const QsrBadge('Toast is refunding', tone: QsrTone.gold)
+                ? const QsrBadge('On its way to the card', tone: QsrTone.gold)
                 : canFinish
-                    ? FilledButton(onPressed: () => _finish(context, ref), child: const Text('Done in Toast'))
+                    ? FilledButton(onPressed: () => _finish(context, ref), child: Text(_paidOutsideToast(r) && r['method'] != 'PAY_API' ? 'Mark as refunded' : 'Done in Toast'))
                     : const QsrBadge('Ask your shift lead', tone: QsrTone.chili),
           ),
         ]),
@@ -151,19 +155,27 @@ class _RefundRow extends ConsumerWidget {
   }
 
   Future<void> _finish(BuildContext context, WidgetRef ref) async {
+    final amount = formatCents(asInt(r['amount_cents']));
+    // PAY_API: the card refund runs by itself and only the order in Toast is left.
+    // Paid outside Toast but not PAY_API: the card refund failed and the payments team did it by hand.
+    final (title, text) = r['method'] == 'PAY_API'
+        ? ('Order voided or refunded in Toast?', 'The card refund runs by itself. This is only about the order in Toast.')
+        : _paidOutsideToast(r)
+            ? ('Refunded $amount to the guest?', 'Only tap Done once the payments team says the card was refunded.')
+            : ('Refunded $amount in Toast?', 'Only tap Done once the refund shows in Toast. The guest\'s card gets the money from there.');
     final refCtl = TextEditingController();
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
-        title: Text('Refunded ${formatCents(asInt(r['amount_cents']))} in Toast?'),
+        title: Text(title),
         content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Text('Only tap Done once the refund shows in Toast. The guest\'s card gets the money from there.'),
+          Text(text),
           const SizedBox(height: 12),
           TextField(
             key: const ValueKey('toast-ref'),
             controller: refCtl,
             maxLength: 80,
-            decoration: const InputDecoration(labelText: 'Toast reference (optional)', helperText: 'Refund or check number from Toast'),
+            decoration: const InputDecoration(labelText: 'Reference (optional)', helperText: 'Refund or check number'),
           ),
         ]),
         actions: [
@@ -175,7 +187,7 @@ class _RefundRow extends ConsumerWidget {
     final reference = refCtl.text.trim();
     if (ok != true || !context.mounted) return;
     await act(context, () => ref.read(opApiProvider).markToastRefundDone('${r['id']}', reference: reference.isEmpty ? null : reference),
-        done: 'Marked as refunded in Toast.');
+        done: 'Marked as done.');
     ref.invalidate(paymentIssuesProvider);
     ref.invalidate(ticketsProvider);
     ref.invalidate(dashboardProvider);

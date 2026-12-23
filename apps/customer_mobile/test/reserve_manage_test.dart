@@ -41,12 +41,12 @@ void main() {
     expect(find.textContaining('I\'ve arrived'), findsNothing);
     await t.tap(find.text('PAY DEPOSIT'));
     await settle(t);
-    expect(find.textContaining('Pay with Toast'), findsOneWidget);
+    expect(find.textContaining('Pay by card'), findsOneWidget);
     await t.tap(find.text('PAY \$50.00'));
     await settle(t, frames: 16);
     expect(fake.reservations[r['id']]!['status'], 'CONFIRMED');
     expect(find.text('CONFIRMED'), findsOneWidget, reason: 'the card follows the booking once Toast confirms the deposit');
-    expect(find.textContaining('Deposit \$50.00 paid on Toast'), findsOneWidget);
+    expect(find.textContaining('Deposit \$50.00 paid.'), findsOneWidget);
     await done(t);
   });
 
@@ -79,7 +79,7 @@ void main() {
     final fake = FakeApi();
     final paid = res('p1', 'CONFIRMED', deposit: 5000);
     await pumpPcd(t, const ReserveScreen(), fake: fake, live: withRes([paid]));
-    expect(find.textContaining('Deposit \$50.00 paid on Toast'), findsOneWidget);
+    expect(find.textContaining('Deposit \$50.00 paid.'), findsOneWidget);
     await t.tap(find.text('MANAGE'));
     await settle(t);
     expect(find.textContaining('so your deposit carries over'), findsOneWidget);

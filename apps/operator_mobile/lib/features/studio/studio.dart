@@ -36,7 +36,7 @@ class StudioScreen extends ConsumerWidget {
       (Icons.workspace_premium_outlined, 'Rewards', 'Points per dollar, levels, bonuses, rewards', const RewardsStudio(), 'STORE_MANAGER'),
       (Icons.card_membership_outlined, 'Members', 'Invite guests to The Cut, see who joined', const MembersStudio(), Perm.inviteMember),
       (Icons.local_offer_outlined, 'Offers', 'Deals, promo codes, points boosts', const OffersStudio(), 'STORE_MANAGER'),
-      (Icons.hub_outlined, 'Connections', 'Toast, Toast checkout, OpenTable, Guest 360', const IntegrationsStudio(), 'STORE_MANAGER'),
+      (Icons.hub_outlined, 'Connections', 'Toast, card payments, OpenTable, Guest 360', const IntegrationsStudio(), 'STORE_MANAGER'),
       (Icons.event_seat_outlined, 'Reservations', 'Today\'s bookings from the app, OpenTable and phone', const ReservationsBoard(), 'CURBSIDE_RUNNER'),
     ];
     return Scaffold(

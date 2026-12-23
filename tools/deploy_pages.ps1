@@ -1,6 +1,7 @@
 # Publishes both web apps to GitHub Pages:
 #   Customer app (Prime Concepts Detroit): https://kuro-2.github.io/Restaurant-Operation-System-App/
 #   Restaurant app (PCD Kitchen):          https://kuro-2.github.io/Restaurant-Operation-System-App/restaurant/
+#   Payments pages (no build needed):      https://kuro-2.github.io/Restaurant-Operation-System-App/payments/
 #
 # Usage (PowerShell, from anywhere):
 #   D:\qsr-platform\tools\deploy_pages.ps1             # rebuild both, then publish
@@ -44,6 +45,7 @@ foreach ($a in $apps) {
   New-Item -ItemType Directory -Force $dest | Out-Null
   Copy-Item -Recurse -Force (Join-Path $root "$($a.Dir)\build\web_pages\*") $dest
 }
+Copy-Item -Recurse -Force (Join-Path $root 'apps\payments_web') (Join-Path $site 'payments')
 New-Item -ItemType File (Join-Path $site '.nojekyll') | Out-Null
 
 Push-Location $site
@@ -59,3 +61,4 @@ try {
 Write-Host 'Published. GitHub takes about a minute to update:'
 Write-Host '  Customer:   https://kuro-2.github.io/Restaurant-Operation-System-App/'
 Write-Host '  Restaurant: https://kuro-2.github.io/Restaurant-Operation-System-App/restaurant/'
+Write-Host '  Payments:   https://kuro-2.github.io/Restaurant-Operation-System-App/payments/'

@@ -79,7 +79,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(ListTile, 'Cancel booking'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('\$50.00 deposit on Toast'), findsOneWidget);
+    expect(find.textContaining('\$50.00 deposit'), findsOneWidget);
     await tester.tap(find.text('Keep booking'));
     await tester.pumpAndSettle();
     expect(api.calls, isNot(contains('updateReservation')));

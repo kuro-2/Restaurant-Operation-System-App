@@ -130,7 +130,7 @@ void main() {
       await tester.tap(find.text('Refunds'));
       await tester.pumpAndSettle();
       expect(find.textContaining('finish it in Toast'), findsOneWidget);
-      expect(find.textContaining('waiting on Toast'), findsOneWidget);
+      expect(find.textContaining('on its way'), findsOneWidget);
       expect(find.textContaining('300 pts'), findsOneWidget);
       expect(find.textContaining('· Refunded'), findsNothing);
       await tester.tap(find.text('Done in Toast'));

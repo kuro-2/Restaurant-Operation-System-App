@@ -252,7 +252,7 @@ select pg_temp.bag('pcd-live-4', jsonb_build_object('guest_token', :'gtoken')) a
 select pg_temp.as_anon();
 set local role anon;
 select public.place_order(:'lb1') as l1 \gset
-select pg_temp.expect_error(format('select public.checkout_simulate(%L, %L)', pg_temp.ref(:'l1'), 'PAID'), '%paid on the Toast page%',
+select pg_temp.expect_error(format('select public.checkout_simulate(%L, %L)', pg_temp.ref(:'l1'), 'PAID'), '%paid on the payment page%',
   'SANDBOX session cannot be simulated') as x \gset
 select pg_temp.expect_error(format('select public.checkout_confirm(%L, true, %L::jsonb)', pg_temp.ref(:'l1'), '{"amount_cents":1}'), '%permission denied%',
   'anon cannot confirm a payment') as x \gset

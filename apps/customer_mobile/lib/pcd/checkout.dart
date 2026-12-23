@@ -1,6 +1,7 @@
-// Paying through Toast hosted checkout. The app never sees card details: Toast's own page takes the
-// payment, and the order (or the reservation deposit) only goes ahead once the backend has checked
-// the payment with Toast. In the simulated setup a stand-in page plays Toast's part.
+// Paying online. The app never sees card details: the provider's own page (Stripe through the payment
+// service, or Toast's checkout; the restaurant's connection decides) takes the payment, and the order
+// (or the reservation deposit) only goes ahead once the backend has checked the payment with the
+// provider. The wording is the same for every provider. In the simulated setup a stand-in plays its part.
 import 'dart:async';
 
 import 'package:api_contracts/api_contracts.dart' show Json, QsrApiException, asJson;
@@ -13,13 +14,13 @@ import 'ui.dart';
 
 /// What a checkout ended with, from the guest's point of view.
 enum PayOutcome {
-  /// Toast confirmed the payment.
+  /// The payment is confirmed.
   paid,
 
-  /// Toast said no (declined, cancelled, timed out). Nothing was charged.
+  /// Declined, cancelled or timed out. Nothing was charged.
   notPaid,
 
-  /// Toast has not answered yet. The guest may have paid on Toast's page, so they must not be
+  /// No answer yet. The guest may have paid on the payment page, so they must not be
   /// asked to pay again until it does.
   unsure,
 }
@@ -50,7 +51,7 @@ bool get testCheckoutAllowed => !kReleaseMode || brandStore.config.feature('test
 /// [PayOutcome.unsure] and must be checked again later, never retried as a new payment.
 /// The sheet sits above the bottom navigation and only its own buttons close it, so a stray tap
 /// can't abandon a payment half way.
-Future<Json?> runToastCheckout(BuildContext context, Json checkout, {required String title}) async {
+Future<Json?> runCheckout(BuildContext context, Json checkout, {required String title}) async {
   final r = await pcdSheet<Json>(context, (c) => _CheckoutSheet(checkout: checkout, title: title), root: true, dismissible: false);
   if (payOutcome(r) != PayOutcome.unsure) return r;
   final sessionRef = checkout['session_ref'] as String?;
@@ -62,12 +63,12 @@ Future<Json?> runToastCheckout(BuildContext context, Json checkout, {required St
   }
 }
 
-/// Asks the backend (and, for a live checkout, Toast) where a checkout stands now.
+/// Asks the backend (and, for a live checkout, the provider) where a checkout stands now.
 Future<Json> recheckCheckout(Json checkout) async {
   final ref = '${checkout['session_ref']}';
   if (checkout['mode'] != 'SIMULATED') {
     try {
-      await api.checkoutLive(ref, 'verify');
+      await api.checkoutLive(ref, 'verify', provider: checkout['provider'] as String?);
     } catch (_) {}
   }
   return {...checkout, ...await api.checkoutStatus(ref)};
@@ -96,7 +97,7 @@ class _CheckoutSheetState extends State<_CheckoutSheet> with WidgetsBindingObser
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    // a reopened live checkout may already have been paid on Toast's page
+    // a reopened live checkout may already have been paid on the payment page
     opened = !simulated && status == 'OPEN' && (cs['checkout_url'] as String?)?.isNotEmpty == true;
     _poll = Timer.periodic(const Duration(seconds: 3), (_) => _check());
   }
@@ -108,7 +109,7 @@ class _CheckoutSheetState extends State<_CheckoutSheet> with WidgetsBindingObser
     super.dispose();
   }
 
-  // back from Toast's page: ask Toast straight away
+  // back from the payment page: ask straight away
   @override
   void didChangeAppLifecycleState(AppLifecycleState s) {
     if (s == AppLifecycleState.resumed && opened && !simulated) _verify();
@@ -126,7 +127,7 @@ class _CheckoutSheetState extends State<_CheckoutSheet> with WidgetsBindingObser
 
   Future<void> _verify() async {
     try {
-      await api.checkoutLive(ref, 'verify');
+      await api.checkoutLive(ref, 'verify', provider: cs['provider'] as String?);
     } catch (_) {}
     await _check();
   }
@@ -160,11 +161,11 @@ class _CheckoutSheetState extends State<_CheckoutSheet> with WidgetsBindingObser
   Future<void> _open() => _act(() async {
         var url = cs['checkout_url'] as String?;
         if (url == null || url.isEmpty) {
-          final r = await api.checkoutLive(ref, 'create');
+          final r = await api.checkoutLive(ref, 'create', provider: cs['provider'] as String?);
           url = (r['checkout_url'] ?? asJson(r['checkout'])['checkout_url']) as String?;
           if (mounted) setState(() => cs = {...cs, 'checkout_url': url});
         }
-        if (url == null || url.isEmpty) throw const QsrApiException('Toast did not return a payment page. Please try again.');
+        if (url == null || url.isEmpty) throw const QsrApiException('The payment page didn\'t open. Please try again.');
         opened = true;
         await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
       });
@@ -176,7 +177,7 @@ class _CheckoutSheetState extends State<_CheckoutSheet> with WidgetsBindingObser
       });
 
   /// Closing without paying. A live page the guest already opened may have been paid there, so
-  /// Toast is asked first; the backend only cancels a checkout nobody can still pay.
+  /// the provider is asked first; the backend only cancels a checkout nobody can still pay.
   Future<void> _cancel() async {
     if (busy) return;
     setState(() => busy = true);
@@ -203,7 +204,7 @@ class _CheckoutSheetState extends State<_CheckoutSheet> with WidgetsBindingObser
       canPop: false,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(children: [
-          Expanded(child: DotTitle(paid ? 'Paid' : (failed ? 'Payment not completed' : 'Pay with Toast'), size: 22, h: 1.25)),
+          Expanded(child: DotTitle(paid ? 'Paid' : (failed ? 'Payment not completed' : 'Pay by card'), size: 22, h: 1.25)),
           Tx(amount, size: 18, w: w7),
         ]),
         const SizedBox(height: 6),
@@ -215,7 +216,7 @@ class _CheckoutSheetState extends State<_CheckoutSheet> with WidgetsBindingObser
             child: Row(children: [
               Container(width: 34, height: 34, alignment: Alignment.center, decoration: const BoxDecoration(shape: BoxShape.circle, color: C.success), child: const Ic(Ic.check, size: 18, color: C.white, stroke: 2.4)),
               const SizedBox(width: 12),
-              Expanded(child: Tx('Toast confirmed your payment${cs['card'] is Map ? ' (${asJson(cs['card'])['brand'] ?? 'card'} ···· ${asJson(cs['card'])['last4'] ?? ''})' : ''}.', size: 14, c: C.soft, h: 1.45)),
+              Expanded(child: Tx('Your payment is confirmed${cs['card'] is Map ? ' (${asJson(cs['card'])['brand'] ?? 'card'} ···· ${asJson(cs['card'])['last4'] ?? ''})' : ''}.', size: 14, c: C.soft, h: 1.45)),
             ]),
           )
         else if (failed) ...[
@@ -234,13 +235,13 @@ class _CheckoutSheetState extends State<_CheckoutSheet> with WidgetsBindingObser
             r: 14,
             pad: const EdgeInsets.all(14),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              Tx('Toast checkout · test mode', size: 11, w: w7, ls: 2, upper: true, c: C.dim),
+              Tx('Test mode', size: 11, w: w7, ls: 2, upper: true, c: C.dim),
               const SizedBox(height: 6),
-              Tx('This restaurant is connected to Toast in test mode. No card is charged. Choose what Toast answers:', size: 13, c: C.mute, h: 1.45),
+              Tx('This restaurant takes test payments only. No card is charged. Choose how the payment ends:', size: 13, c: C.mute, h: 1.45),
             ]),
           ),
           const SizedBox(height: 14),
-          Pill(busy ? 'Waiting for Toast…' : 'Pay $amount', onTap: busy ? null : () => _simulate('PAID')),
+          Pill(busy ? 'Working…' : 'Pay $amount', onTap: busy ? null : () => _simulate('PAID')),
           const SizedBox(height: 10),
           Pill('Card declined (test)', outline: true, onTap: busy ? null : () => _simulate('DECLINED')),
           const SizedBox(height: 6),
@@ -248,14 +249,16 @@ class _CheckoutSheetState extends State<_CheckoutSheet> with WidgetsBindingObser
         ] else ...[
           Tx(
             opened
-                ? 'Finish paying on Toast\'s page. This updates by itself when Toast confirms the payment.'
-                : 'You\'ll pay on Toast\'s secure page. Your order goes to the kitchen as soon as Toast confirms it.',
+                ? 'Finish paying on the payment page. This updates by itself when the payment is confirmed.'
+                : cs['purpose'] == 'RESERVATION_DEPOSIT'
+                    ? 'You\'ll pay on a secure payment page. Your table is booked as soon as the payment is confirmed.'
+                    : 'You\'ll pay on a secure payment page. Your order goes to the kitchen as soon as the payment is confirmed.',
             size: 14,
             c: C.mute,
             h: 1.5,
           ),
           const SizedBox(height: 16),
-          Pill(busy ? 'Checking with Toast…' : (opened ? 'Open the payment page again' : 'Continue to Toast'), onTap: busy ? null : _open),
+          Pill(busy ? 'Checking…' : (opened ? 'Open the payment page again' : 'Continue to payment'), onTap: busy ? null : _open),
           if (opened) ...[const SizedBox(height: 10), Pill('I\'ve paid', outline: true, onTap: busy ? null : () => _act(_verify))],
           const SizedBox(height: 6),
           _cancelLink(opened ? 'Close' : 'Cancel'),

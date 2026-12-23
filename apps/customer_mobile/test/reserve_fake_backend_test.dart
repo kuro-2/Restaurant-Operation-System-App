@@ -218,7 +218,7 @@ class FakeApi implements CustomerApi {
   }
 
   @override
-  Future<Json> checkoutLive(String sessionRef, String action) async => throw const QsrApiException('Not in tests.');
+  Future<Json> checkoutLive(String sessionRef, String action, {String? provider}) async => throw const QsrApiException('Not in tests.');
 
   final guestSessions = <Json>[];
   @override

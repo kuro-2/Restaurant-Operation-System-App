@@ -40,7 +40,7 @@ void main() {
     expect(find.textContaining('CONTINUE TO DEPOSIT · \$50.00'), findsOneWidget);
     await t.tap(find.textContaining('CONTINUE TO DEPOSIT'));
     await settle(t);
-    expect(find.textContaining('Pay with Toast'), findsOneWidget);
+    expect(find.textContaining('Pay by card'), findsOneWidget);
     await t.tap(find.text('PAY \$50.00'));
     await settle(t, frames: 20);
     expect(fake.bookCalls, hasLength(1));
