@@ -24,9 +24,10 @@ app's server ──take a payment──► pay (Edge Function) ──► Stripe 
 2. Functions: `tools\deploy_functions.ps1`. Pages: `tools\deploy_pages.ps1` (they go to `/payments/`).
 3. Supabase → Edge Functions → Secrets: `STRIPE_TEST_KEY`, `STRIPE_TEST_WEBHOOK_SECRET`, and for real
    money `STRIPE_LIVE_KEY`, `STRIPE_LIVE_WEBHOOK_SECRET`. Never in the repo, chat or an app.
-   Restricted key permissions: Accounts, Account Links, Checkout Sessions, Charges and Refunds: Write;
-   PaymentIntents: Read. The last three also for connected accounts. Accounts are made with
-   `/v2/core/accounts` (Stripe refuses `/v1` for new platforms); everything else is `/v1`, except the owner form link.
+   Restricted key permissions (search for the code when editing the key in Stripe):
+   `v2_account_merchant_write` (makes accounts and the owner's form link), `connected_account_read`,
+   and, also for connected accounts, `checkout_session_write`, `charge_write`, `payment_intent_read`.
+   Accounts are made with `/v2/core/accounts` because Stripe refuses `/v1` for new platforms.
 4. Stripe → Webhooks, for events on **connected accounts**, to
    `https://mjuxzellwtompiojnhph.supabase.co/functions/v1/pay/webhook`:
    `checkout.session.completed`, `checkout.session.expired`, `checkout.session.async_payment_succeeded`,
