@@ -21,6 +21,21 @@ export function h(tag, props, ...kids) {
   el.append(...kids.flat(9).filter((x) => x !== null && x !== undefined && x !== false).map((x) => (x instanceof Node ? x : String(x))));
   return el;
 }
+/** Line icons, drawn on a 24-unit square. */
+const ICONS = {
+  check: ['M7.6 12.4l3 3 5.8-6.4'], back: ['M13.6 8.4L10 12l3.6 3.6'], cross: ['M9 9l6 6M15 9l-6 6'], clock: ['M12 7.6V12l3 2'],
+  shop: ['M4 10v9.5h16V10M3 9.5L5 4.5h14l2 5a3 3 0 01-6 0 3 3 0 01-6 0 3 3 0 01-6 0zM10 19.5V15h4v4.5'], id: ['M3 5.5h18v13H3zM6.5 15.5a2.5 2.5 0 015 0M9 11.2a1.6 1.6 0 100-3.2 1.6 1.6 0 000 3.2zM14.5 10h3.500M14.5 13.500h3.500'],
+  bank: ['M3.5 9.500L12 4.500l8.500 5zM5.500 9.500v8M10 9.500v8M14 9.500v8M18.500 9.500v8M3.500 19.500h17'], lock: ['M6 11h12v8.500H6zM8.500 11V8a3.500 3.500 0 017 0v3'], chart: ['M4 19.500h16M7 16v-4M12 16V6M17 16V9'],
+  mug: ['M5 8h11v8a3 3 0 01-3 3H8a3 3 0 01-3-3zM16 10h1.500a2.500 2.500 0 010 5H16M8.500 5.500v-1M12.500 5.500v-1'], tote: ['M5 9h14l1 10.500H4zM8.500 11.500V7a3.500 3.500 0 017 0v4.500'], tee: ['M9 4.500L4 7l1.500 4L8 10v9.500h8V10l2.500 1L20 7l-5-2.500a3 3 0 01-6 0z'],
+};
+const NS = 'http://www.w3.org/2000/svg';
+export function icon(name, cls = '') {
+  const s = document.createElementNS(NS, 'svg');
+  for (const [k, v] of [['viewBox', '0 0 24 24'], ['aria-hidden', 'true'], ['class', cls]]) s.setAttribute(k, v);
+  if (cls.startsWith('mark')) { const c = document.createElementNS(NS, 'circle'); for (const [k, v] of [['cx', 12], ['cy', 12], ['r', 10.5]]) c.setAttribute(k, v); s.append(c); }
+  for (const d of ICONS[name]) { const p = document.createElementNS(NS, 'path'); p.setAttribute('d', d); s.append(p); }
+  return s;
+}
 export const money = (cents, cur = 'usd') => new Intl.NumberFormat('en-US', { style: 'currency', currency: cur.toUpperCase() }).format((cents || 0) / 100);
 export const when = (iso) => (iso ? new Date(iso).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' }) : '');
 

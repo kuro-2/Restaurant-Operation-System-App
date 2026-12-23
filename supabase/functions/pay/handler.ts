@@ -115,9 +115,36 @@ function withId(url: string, ref: string, result: string): string {
   return u.href;
 }
 
+// ---- the look of the card page: each app sets its own on the payments page ------------------------------
+const CORNERS: Record<string, string> = { pill: "pill", rounded: "rounded", square: "rectangular" };
+const FONTS = ["default", "inter", "lato", "lora", "montserrat", "nunito", "open_sans", "raleway", "roboto", "source_sans_pro"];
+
+/** The parts of a look we understand; anything else is left out. */
+export function cleanLook(v: unknown): Obj {
+  const o = (v && typeof v === "object" ? v : {}) as Obj, out: Obj = {};
+  for (const k of ["background", "button"]) if (/^#[0-9a-f]{6}$/i.test(String(o[k] ?? ""))) out[k] = o[k];
+  if (Object.hasOwn(CORNERS, String(o.corners))) out.corners = o.corners;
+  if (FONTS.includes(String(o.font))) out.font = o.font;
+  if (goodUrl(o.logo) && o.logo.startsWith("https://")) out.logo = o.logo;
+  return out;
+}
+/** A look in Stripe's words, or nothing when the app has none. */
+export function branding(v: unknown): Obj | undefined {
+  const l = cleanLook(v);
+  if (!Object.keys(l).length) return undefined;
+  return {
+    background_color: l.background,
+    button_color: l.button,
+    border_style: CORNERS[String(l.corners)],
+    font_family: l.font,
+    logo: l.logo ? { type: "url", url: l.logo } : undefined,
+  };
+}
+
 async function openPage(p: Found): Promise<Obj> {
   const x = p._row;
-  const s = await stripe<{ id: string; url: string }>("POST", "/v1/checkout/sessions", {
+  const look = branding(await rpc<Obj | null>("pay_app_look", { p_app_id: x.app_id }).catch(() => null));
+  const open = (branding_settings?: Obj) => stripe<{ id: string; url: string }>("POST", "/v1/checkout/sessions", {
     mode: "payment",
     allowed_payment_method_types: ["card"], // cards, Apple Pay and Google Pay: the answer is known at once
     line_items: [{ quantity: 1, price_data: { currency: x.currency, unit_amount: x.amount_cents, product_data: { name: x.description || `Payment to ${p._merchant?.name ?? "the restaurant"}` } } }],
@@ -128,7 +155,18 @@ async function openPage(p: Found): Promise<Obj> {
     success_url: withId(x.return_url, x.ref, "done"),
     cancel_url: withId(x.cancel_url, x.ref, "left"),
     expires_at: secs(x.provider_expires_at),
-  }, { live: x.live, account: x.provider_account_id, idempotencyKey: `page:${x.ref}` });
+    branding_settings,
+  }, { live: x.live, account: x.provider_account_id, idempotencyKey: `page:${x.ref}${branding_settings ? ":look" : ""}` });
+  let s: { id: string; url: string };
+  try {
+    s = await open(look);
+  } catch (e) {
+    // a look Stripe doesn't accept (a logo it can't load, say) must never stop a payment. A StripeError is a
+    // definite no, so nothing was opened and asking again without the look can't open two pages.
+    if (!look || !(e instanceof StripeError)) throw e;
+    console.error("pay look refused", e.message, e.requestId);
+    s = await open();
+  }
   if (!s.id || !/^https:\/\//.test(s.url ?? "")) throw new Error("Stripe sent no payment page.");
   return await rpc<Obj>("pay_page", { p_ref: x.ref, p_session_id: s.id, p_url: s.url });
 }
@@ -455,16 +493,22 @@ async function owner(req: Request): Promise<Response> {
   if (d.need_email) return json(200, { restaurant: d.restaurant, need_email: true });
   const m = await syncAccount(String(d.account_id), d.live === true);
   if (b.action !== "open") return json(200, { restaurant: d.restaurant, state: m?.state ?? d.state });
-  return json(200, { url: await formLink(String(d.account_id), d.live === true, `${pages()}/owner.html#${token}`), state: m?.state });
+  return json(200, { url: await formLink(String(d.account_id), d.live === true, token), state: m?.state });
 }
 
 const pages = () => (env("PAY_PAGES_URL") || "https://kuro-2.github.io/Restaurant-Operation-System-App/payments").replace(/\/+$/, "");
-async function formLink(account: string, live: boolean, back: string): Promise<string> {
+async function formLink(account: string, live: boolean, token: string): Promise<string> {
   const l = await stripe<{ url: string }>("POST", "/v2/core/account_links", {
     account,
     use_case: {
       type: "account_onboarding",
-      account_onboarding: { return_url: back, refresh_url: back, collection_options: { fields: "eventually_due" } },
+      account_onboarding: {
+        // ?back=1: the owner has been through the form. A finished form ends our link, so the page must know
+        // that an ended link means "done" here, not "wrong link".
+        return_url: `${pages()}/owner.html?back=1#${token}`,
+        refresh_url: `${pages()}/owner.html#${token}`,
+        collection_options: { fields: "eventually_due" },
+      },
     },
   }, { live, idempotencyKey: `form:${account}:${crypto.randomUUID()}` });
   return l.url;
@@ -496,6 +540,7 @@ async function admin(req: Request): Promise<Response> {
         return json(200, {
           me: me.email,
           ...await rpc<Obj>("pay_admin_home", { p_live: live }),
+          looks: await rpc<Obj>("pay_admin_app_looks", { p_live: live }),
           setup: { stripe_key: hasKey(live), webhook_secret: /^whsec_/.test((env(live ? "STRIPE_LIVE_WEBHOOK_SECRET" : "STRIPE_TEST_WEBHOOK_SECRET") ?? "").trim()) },
         });
       case "payments":
@@ -547,6 +592,8 @@ async function admin(req: Request): Promise<Response> {
         if (p.update_url && !(goodUrl(p.update_url) && String(p.update_url).startsWith("https://"))) return fail(400, "bad_request", "The address for updates must start with https://");
         return json(200, await rpc("pay_admin_app_save", { p_actor: me.email, p_live: live, p }));
       }
+      case "app_look":
+        return json(200, { look: await rpc("pay_admin_app_look", { p_actor: me.email, p_live: live, p_id: id, p_look: cleanLook(b.look) }) });
       case "demo_setup":
         return json(200, await rpc("pay_admin_demo_setup", { p_actor: me.email }));
     }

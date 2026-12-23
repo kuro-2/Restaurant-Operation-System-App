@@ -117,11 +117,12 @@ function stripeDo(path: string, method: string, f: URLSearchParams, account: str
     return stripe.accounts[a.id] = a;
   }
   if ((m = /^\/v1\/accounts\/(\w+)$/.exec(path))) return stripe.accounts[m[1]] ?? err(404, "no account");
-  if (path === "/v2/core/account_links") return stripe.accounts[j.account] && j.use_case?.type === "account_onboarding" && j.use_case.account_onboarding?.refresh_url ? { url: `https://connect.stripe.test/${j.account}` } : err(400, "bad link");
+  if (path === "/v2/core/account_links") return stripe.accounts[j.account] && j.use_case?.type === "account_onboarding" && /owner\.html#\w{64}$/.test(j.use_case.account_onboarding?.refresh_url) && /owner\.html\?back=1#\w{64}$/.test(j.use_case.account_onboarding?.return_url) ? { url: `https://connect.stripe.test/${j.account}` } : err(400, "bad link");
   if (!account || !stripe.accounts[account]) return err(400, "no such account");
   if (path === "/v1/checkout/sessions" && method === "POST") {
     if (f.has("payment_method_types[0]")) return err(400, "unknown parameter");
     if (!stripe.accounts[account].charges_enabled) return err(400, "account can't charge");
+    if (f.get("branding_settings[logo][url]")?.includes("broken")) return err(400, "We could not load the logo.");
     const exp = Number(f.get("expires_at")), now = Date.now() / 1000;
     if (exp < now + 1800 || exp > now + 86400) return err(400, "expires_at out of range");
     const s = { id: id("cs_test"), account, status: "open", payment_status: "unpaid", currency: f.get("line_items[0][price_data][currency]"), amount_total: Number(f.get("line_items[0][price_data][unit_amount]")),
@@ -304,6 +305,20 @@ ok((await take({ ...b1, amount: 1600 }, shop.access_key)).code === "reference_us
 ok((await req(pay, `pay/${p1.payment_id}`, null, app.access_key, "GET")).code === "unknown_payment", "one app can't see another app's payment");
 const s1 = stripe.log.filter((l) => l.path === "/v1/checkout/sessions").at(-1)!;
 ok(s1.account === m2.provider_account_id && s1.form.get("line_items[0][price_data][unit_amount]") === "1500" && s1.form.get("allowed_payment_method_types[0]") === "card", "the charge is made on the restaurant's own account, for the server's amount");
+// each app's own look; one Stripe refuses never stops a payment
+const looks = async (look: unknown, reference: string) => {
+  await exec(`update pay.apps set look = '${JSON.stringify(look)}' where name = 'Books';`);
+  const from = stripe.log.length, p = await take({ ...b1, reference }, shop.access_key);
+  await req(pay, `pay/${p.payment_id}/cancel`, {}, shop.access_key);
+  return { p, tries: stripe.log.slice(from).filter((l) => l.path === "/v1/checkout/sessions").map((l) => l.form) };
+};
+ok(s1.form.get("branding_settings[button_color]") === null, "an app without a look keeps the restaurant's own");
+const look1 = await looks({ button: "#112233", corners: "pill" }, "look-1");
+ok(look1.tries.length === 1 && look1.tries[0].get("branding_settings[button_color]") === "#112233" && look1.tries[0].get("branding_settings[border_style]") === "pill", "the card page gets the app's look");
+const look2 = await looks({ logo: "https://x.test/broken.png" }, "look-2");
+ok(!!look2.p.pay_url && look2.tries.length === 2 && look2.tries[1].get("branding_settings[logo][url]") === null, "a look Stripe refuses never stops a payment");
+await looks({}, "look-3");
+other.length = 0;
 const paid1 = payOnPage(p1.pay_url);
 ok((await stripeSends("checkout.session.completed", m2.provider_account_id, sessionEvent(paid1), { secret: "whsec_wrong" })).status === 400, "an unsigned event is refused");
 ok((await stripeSends("checkout.session.completed", m2.provider_account_id, sessionEvent(paid1), { at: 1 })).status === 400, "an old event is refused");

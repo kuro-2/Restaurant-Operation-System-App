@@ -50,6 +50,10 @@ app's server ──take a payment──► pay (Edge Function) ──► Stripe 
 Payments page → **Add a restaurant** → send the owner the link → it shows **Ready** when Stripe has
 approved it → pick the apps that may use it. Test and live are set up separately.
 
+**The owner's way back.** Stripe returns the owner to `owner.html?back=1#…`. Their link ends once the form is complete, so with `back=1` an ended link shows "All done", not an error.
+
+**The look of the card page.** Each app has its own: Apps → Card page look (colours, corners, font, logo). It is kept in `pay.apps.look` and sent to Stripe as `branding_settings`. An app without one gets the restaurant's own Stripe branding. If Stripe refuses a look, the payment opens without it.
+
 ## Plug in another app
 
 On the payments page: **Apps → Add an app**, give it the address for updates, and copy the access key

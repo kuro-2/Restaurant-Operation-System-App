@@ -5,7 +5,7 @@ import { PayClient, PayError, readUpdate } from "../_shared/pay_client.ts";
 import { compact, formEncode, hasKey, hmacHex, stripe, STRIPE_VERSION, StripeError, verifySignature } from "../_shared/stripe.ts";
 import { DB, installFetch, jsonRes, on, post, rpcRoute } from "../_shared/test_utils.ts";
 import { setEnv } from "../_shared/platform.ts";
-import { accountRequest, goodUrl, handler, readAccount, readSession } from "./handler.ts";
+import { accountRequest, branding, cleanLook, goodUrl, handler, readAccount, readSession } from "./handler.ts";
 
 Deno.test("form encoding nests like Stripe expects and leaves empty values out", () => {
   assertEquals(formEncode({ a: 1, b: { c: ["x y"], d: undefined, e: null, f: "" }, g: [{ h: true }] }), "a=1&b%5Bc%5D%5B0%5D=x%20y&g%5B0%5D%5Bh%5D=true");
@@ -22,6 +22,13 @@ Deno.test("/v2 calls are JSON without the empty values", async () => {
     f.restore();
     setEnv(null);
   }
+});
+
+Deno.test("the look of the card page: known values only, in Stripe's words", () => {
+  assertEquals(cleanLook({ background: "#171717", button: "red", corners: "pill", font: "comic", logo: "http://x.test/a.png", extra: 1 }), { background: "#171717", corners: "pill" });
+  assertEquals(cleanLook({ corners: "constructor" }), {});
+  assertEquals([branding({}), branding(null), branding("x")], [undefined, undefined, undefined]);
+  assertEquals(compact(branding({ button: "#F70206", corners: "square", logo: "https://x.test/a.png" })), { button_color: "#F70206", border_style: "rectangular", logo: { type: "url", url: "https://x.test/a.png" } });
 });
 
 Deno.test("signatures: right secret, right body, not old", async () => {
