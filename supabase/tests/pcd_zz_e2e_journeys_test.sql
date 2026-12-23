@@ -325,7 +325,7 @@ do $$
 declare b jsonb; s jsonb; f order_refunds_and_disputes;
 begin
   perform pg_temp.ot('{"sim_fail_next_book": true}');
-  b := pg_temp.as_('anon', null, pg_temp.book_sql(jsonb_build_object('party_size', 2, 'start_at', pg_temp.at(1, '21:00'), 'expected_cover_cents', 15000,
+  b := pg_temp.as_('anon', null, pg_temp.book_sql(jsonb_build_object('party_size', 2, 'start_at', pg_temp.at(1, '20:00'), 'expected_cover_cents', 15000,
     'guest_token', current_setting('t.gtoken'), 'idempotency_key', 'e2e-j6')));
   perform pg_temp.ok(b ->> 'status' = 'PENDING_PAYMENT', 'guest holds a NYE table');
   s := pg_temp.pay(b -> 'checkout');

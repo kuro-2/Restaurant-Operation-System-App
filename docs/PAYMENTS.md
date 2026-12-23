@@ -10,7 +10,19 @@ app's server ──take a payment──► pay (Edge Function) ──► Stripe 
      └────── signed update ─────────┘      └── signed event from Stripe ("look again")
 ```
 
-**Status: tested against a stand-in for Stripe and Toast, not yet against the real ones.**
+**The payment service has its own home now.** Since 23 December 2026 PCD uses the separate payment portal:
+
+| | |
+|---|---|
+| Code | https://github.com/kuro-2/Stripe-Payment-Portal-App |
+| Team page | https://kuro-2.github.io/Stripe-Payment-Portal-App/ |
+| Address PCD calls | `https://ycjotgbmwgmjipyqulae.supabase.co/functions/v1/pay` (kept in the `PAYMENTS` connection as `settings.pay_url`) |
+
+In this repository only `pcd-pay` and the **PCD** section below are in use. The `pay` and `demo-shop` functions, the
+`pay` schema and `apps/payments_web` here are the older copy. It stays until the move is proven, so that PCD can go
+back; change the payment service in its own repository, not here. Setup steps: that repository's `docs/SETUP.md`.
+
+**Status: tested in Stripe's sandbox. Toast is still simulated, and no real money has moved.**
 
 - **One main Stripe account (Connect).** Each restaurant is a connected account; the money, Stripe's
   fee, refunds and disputes are the restaurant's own, and payouts go to its own bank.
@@ -18,7 +30,7 @@ app's server ──take a payment──► pay (Edge Function) ──► Stripe 
 - **Card details never touch us.** Guests pay on Stripe's page (card, Apple Pay, Google Pay).
 - **Test and live never mix.** Each app has a test key and a live key; the key decides.
 
-## Set up once
+## Set up once (the older copy in this project)
 
 1. Database: apply `20261223000100_payment_service.sql` and `20261223000200_pcd_payments.sql`.
 2. Functions: `tools\deploy_functions.ps1`. Pages: `tools\deploy_pages.ps1` (they go to `/payments/`).
@@ -97,7 +109,7 @@ Errors are `{ "error": "for people", "code": "for code" }`:
 ## What it does by itself
 
 - Asks Stripe for the real state every time; an event alone never marks anything paid.
-- Checks open payments every minute, so a lost event is only a delay.
+- Checks a payment again when its time is up, so a lost event is only a delay.
 - Sends money back in full if it lands after the payment closed or for the wrong amount.
 - Notices refunds made in the Stripe dashboard, and tells the app.
 
@@ -105,7 +117,7 @@ Errors are `{ "error": "for people", "code": "for code" }`:
 
 `pcd-pay` connects PCD to the service. PCD Kitchen → App studio → Connections → **Card payments**:
 
-1. On the payments page add an app called PCD, with the address for updates shown on that card.
+1. On the payment portal add an app called PCD, with the address for updates shown on that card.
 2. On **All locations**: paste the access key and signing secret, type each restaurant's payment name,
    choose **Sandbox** or **Live**, and save. A location's own card can switch it off or to another mode.
 
