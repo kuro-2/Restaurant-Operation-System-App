@@ -84,7 +84,10 @@ const id = (p: string) => `${p}_${(++stripe.seq).toString().padStart(6, "0")}`;
 const err = (status: number, message: string) => Response.json({ error: { message, code: "test" } }, { status });
 function stripeApi(url: URL, method: string, headers: Headers, body: string): Response {
   const account = headers.get("stripe-account");
-  const f = new URLSearchParams(method === "GET" ? url.search : body);
+  // like the real one: /v2 takes JSON only, /v1 forms only
+  const v2 = url.pathname.startsWith("/v2/");
+  if (method === "POST" && headers.get("content-type") !== (v2 ? "application/json" : "application/x-www-form-urlencoded")) return err(400, "wrong content type");
+  const f = new URLSearchParams(method === "GET" ? url.search : v2 ? "" : body);
   stripe.log.push({ method, path: url.pathname, account, form: f });
   if (headers.get("stripe-version") !== STRIPE_VERSION) return err(400, "wrong version");
   if (!/^Bearer rk_test_/.test(headers.get("authorization") ?? "")) return err(401, "wrong key");
@@ -94,7 +97,7 @@ function stripeApi(url: URL, method: string, headers: Headers, body: string): Re
   if (saved && saved.body !== body) return err(400, "Keys for idempotent requests can only be used with the same parameters");
   let res = saved?.res;
   if (!res) {
-    res = stripeDo(url.pathname, method, f, account);
+    res = stripeDo(url.pathname, method, f, account, v2 && body ? JSON.parse(body) : {});
     if (res instanceof Response) return res;
     if (key) stripe.done[key] = { body, res: structuredClone(res) };
   }
@@ -104,15 +107,17 @@ function stripeApi(url: URL, method: string, headers: Headers, body: string): Re
   }
   return Response.json(res);
 }
-function stripeDo(path: string, method: string, f: URLSearchParams, account: string | null): Any {
+function stripeDo(path: string, method: string, f: URLSearchParams, account: string | null, j: Any): Any {
   let m;
-  if (path === "/v1/accounts" && method === "POST") {
-    if (f.get("controller[losses][payments]") !== "stripe" || f.get("controller[fees][payer]") !== "account") return err(400, "bad controller");
+  if (path === "/v1/accounts" && method === "POST") return err(400, "Stripe no longer recommends Accounts v1 for new Connect integrations.");
+  if (path === "/v2/core/accounts" && method === "POST") {
+    const r = j.defaults?.responsibilities;
+    if (r?.losses_collector !== "stripe" || r?.fees_collector !== "stripe" || j.dashboard !== "full" || !j.configuration?.merchant?.capabilities?.card_payments?.requested) return err(400, "bad account");
     const a = { id: id("acct"), details_submitted: false, charges_enabled: false, payouts_enabled: false, default_currency: "usd", requirements: { currently_due: ["external_account"], past_due: [] } };
     return stripe.accounts[a.id] = a;
   }
   if ((m = /^\/v1\/accounts\/(\w+)$/.exec(path))) return stripe.accounts[m[1]] ?? err(404, "no account");
-  if (path === "/v1/account_links") return { url: `https://connect.stripe.test/${f.get("account")}` };
+  if (path === "/v2/core/account_links") return stripe.accounts[j.account] && j.use_case?.type === "account_onboarding" && j.use_case.account_onboarding?.refresh_url ? { url: `https://connect.stripe.test/${j.account}` } : err(400, "bad link");
   if (!account || !stripe.accounts[account]) return err(400, "no such account");
   if (path === "/v1/checkout/sessions" && method === "POST") {
     if (f.has("payment_method_types[0]")) return err(400, "unknown parameter");

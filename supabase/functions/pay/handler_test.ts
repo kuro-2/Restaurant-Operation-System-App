@@ -2,13 +2,26 @@
 // is supabase/tests/payments_e2e.ts.
 import { assert, assertEquals, assertRejects } from "jsr:@std/assert@1";
 import { PayClient, PayError, readUpdate } from "../_shared/pay_client.ts";
-import { formEncode, hasKey, hmacHex, stripe, STRIPE_VERSION, StripeError, verifySignature } from "../_shared/stripe.ts";
+import { compact, formEncode, hasKey, hmacHex, stripe, STRIPE_VERSION, StripeError, verifySignature } from "../_shared/stripe.ts";
 import { DB, installFetch, jsonRes, on, post, rpcRoute } from "../_shared/test_utils.ts";
 import { setEnv } from "../_shared/platform.ts";
 import { accountRequest, goodUrl, handler, readAccount, readSession } from "./handler.ts";
 
 Deno.test("form encoding nests like Stripe expects and leaves empty values out", () => {
   assertEquals(formEncode({ a: 1, b: { c: ["x y"], d: undefined, e: null, f: "" }, g: [{ h: true }] }), "a=1&b%5Bc%5D%5B0%5D=x%20y&g%5B0%5D%5Bh%5D=true");
+});
+
+Deno.test("/v2 calls are JSON without the empty values", async () => {
+  assertEquals(compact({ a: 1, b: { c: undefined, d: "" }, e: [{ f: false, g: null }] }), { a: 1, e: [{ f: false }] });
+  const f = installFetch([on("POST", /api\.stripe\.com/, () => jsonRes(200, { id: "x" }))]);
+  setEnv({ STRIPE_TEST_KEY: "rk_test_x" });
+  try {
+    await stripe("POST", "/v2/core/accounts", { a: { b: true }, c: undefined }, { live: false, idempotencyKey: "k" });
+    assertEquals([f.calls[0].headers.get("content-type"), f.calls[0].body], ["application/json", { a: { b: true } }]);
+  } finally {
+    f.restore();
+    setEnv(null);
+  }
 });
 
 Deno.test("signatures: right secret, right body, not old", async () => {
@@ -59,9 +72,17 @@ Deno.test("only complete + paid is paid", () => {
 });
 
 Deno.test("accounts: the restaurant pays Stripe's fee and Stripe carries the losses", () => {
-  const a = accountRequest({ id: "m", slug: "x", name: "X", owner_email: "o@x.test" }, { business_type: "company", legal_name: "X LLC", tax_id: "12-3456789", statement_name: "PRIME*29" }) as Record<string, Record<string, unknown>>;
-  assertEquals(a.controller, { stripe_dashboard: { type: "full" }, fees: { payer: "account" }, losses: { payments: "stripe" }, requirement_collection: "stripe" });
-  assertEquals([a.company.tax_id, (a.settings.payments as Record<string, unknown>).statement_descriptor], ["123456789", "PRIME29"]);
+  const a = accountRequest({ id: "m", slug: "x", name: "X", owner_email: "o@x.test" }, { business_type: "company", legal_name: "X LLC", tax_id: "12-3456789", phone: "(313) 555-0100", statement_name: "PRIME*29" });
+  assertEquals(a, {
+    display_name: "X", contact_email: "o@x.test", contact_phone: "+13135550100", dashboard: "full",
+    identity: { country: "US", entity_type: "company", business_details: { registered_name: "X LLC", id_numbers: [{ type: "us_ein", value: "123456789" }] } },
+    configuration: { merchant: { capabilities: { card_payments: { requested: true } }, mcc: "5812", support: { phone: "+13135550100" }, statement_descriptor: { descriptor: "PRIME29" } } },
+    defaults: { currency: "usd", responsibilities: { fees_collector: "stripe", losses_collector: "stripe" }, profile: { doing_business_as: "X" } },
+    metadata: { restaurant: "x", merchant_id: "m" },
+  });
+  // nothing known but the name: the owner's form asks for the rest
+  assertEquals(accountRequest({ id: "m", slug: "x", name: "X", owner_email: "o@x.test" }, {}).identity, { country: "US" });
+  assertEquals(accountRequest({ id: "m", slug: "x", name: "X", owner_email: "o@x.test" }, { business_type: "individual", tax_id: "1" }).identity, { country: "US", entity_type: "individual" });
   assertEquals(readAccount({ charges_enabled: true, requirements: { currently_due: ["a", "b"], past_due: ["a"] } }).requirements, ["a", "b"]);
 });
 

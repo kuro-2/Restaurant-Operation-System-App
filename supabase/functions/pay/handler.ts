@@ -21,7 +21,7 @@
 import { httpFetch } from "../_shared/http.ts";
 import { clientIp, env, errText, isInternal, rpc, RpcError } from "../_shared/platform.ts";
 import { RateLimiter } from "../_shared/rate_limit.ts";
-import { hasKey, hmacHex, NotConfigured, stripe, StripeError, verifySignature } from "../_shared/stripe.ts";
+import { compact, hasKey, hmacHex, NotConfigured, stripe, StripeError, verifySignature } from "../_shared/stripe.ts";
 
 type Obj = Record<string, unknown>;
 export type Row = {
@@ -248,6 +248,7 @@ export function readAccount(a: Obj): Obj {
   const due = [...new Set([...((q.past_due as string[]) ?? []), ...((q.currently_due as string[]) ?? [])])];
   return { details_submitted: a.details_submitted === true, charges_enabled: a.charges_enabled === true, payouts_enabled: a.payouts_enabled === true, requirements: due, disabled_reason: q.disabled_reason ?? null, currency: a.default_currency ?? null };
 }
+// Accounts are made with /v2; Stripe answers /v1/accounts/{id} and sends account.updated for them all the same.
 async function syncAccount(accountId: string, live: boolean) {
   const a = await stripe<Obj>("GET", `/v1/accounts/${accountId}`, {}, { live });
   return await rpc<Obj | null>("pay_merchant_sync", { p_account_id: accountId, p: readAccount(a) });
@@ -256,21 +257,41 @@ async function syncAccount(accountId: string, live: boolean) {
 /**
  * The account a restaurant is paid through: its own full Stripe Dashboard, it pays Stripe's fee, and
  * Stripe (not us) carries the loss if it can't pay back a refund or dispute. Who pays can't be changed later.
+ * Guests pay the restaurant directly, so it only needs to take cards ("merchant"), not receive transfers.
+ * Stripe no longer lets new platforms make accounts with /v1: this is the body of POST /v2/core/accounts.
  */
 export function accountRequest(m: Obj, p: Obj): Obj {
   const t = (k: string) => (typeof p[k] === "string" && (p[k] as string).trim() ? (p[k] as string).trim() : undefined);
   const descriptor = t("statement_name")?.replace(/[<>\\'"*]/g, "").slice(0, 22);
-  return {
-    country: "US",
-    email: m.owner_email,
-    controller: { stripe_dashboard: { type: "full" }, fees: { payer: "account" }, losses: { payments: "stripe" }, requirement_collection: "stripe" },
-    capabilities: { card_payments: { requested: true }, transfers: { requested: true } },
-    business_type: t("business_type"),
-    company: t("business_type") === "individual" ? undefined : { name: t("legal_name"), tax_id: t("tax_id")?.replace(/\D/g, ""), phone: t("phone") },
-    business_profile: { name: m.name, url: t("website"), support_email: t("support_email"), support_phone: t("phone"), mcc: "5812" },
-    settings: descriptor && descriptor.length >= 5 ? { payments: { statement_descriptor: descriptor } } : undefined,
+  const kind = t("business_type"), company = kind !== "individual";
+  const ein = t("tax_id")?.replace(/\D/g, "");
+  const digits = t("phone")?.replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "");
+  const phone = digits?.length === 10 ? `+1${digits}` : t("phone");
+  return compact({
+    display_name: m.name,
+    contact_email: m.owner_email,
+    contact_phone: phone,
+    dashboard: "full",
+    identity: {
+      country: "US",
+      entity_type: kind,
+      business_details: company ? { registered_name: t("legal_name"), id_numbers: ein ? [{ type: "us_ein", value: ein }] : undefined } : undefined,
+    },
+    configuration: {
+      merchant: {
+        capabilities: { card_payments: { requested: true } },
+        mcc: "5812",
+        support: { email: t("support_email"), phone },
+        statement_descriptor: descriptor && descriptor.length >= 5 ? { descriptor } : undefined,
+      },
+    },
+    defaults: {
+      currency: "usd",
+      responsibilities: { fees_collector: "stripe", losses_collector: "stripe" },
+      profile: { business_url: t("website"), doing_business_as: m.name },
+    },
     metadata: { restaurant: m.slug, merchant_id: m.id },
-  };
+  }) as Obj;
 }
 
 // ---- updates to the apps -----------------------------------------------------------------------------
@@ -439,12 +460,12 @@ async function owner(req: Request): Promise<Response> {
 
 const pages = () => (env("PAY_PAGES_URL") || "https://kuro-2.github.io/Restaurant-Operation-System-App/payments").replace(/\/+$/, "");
 async function formLink(account: string, live: boolean, back: string): Promise<string> {
-  const l = await stripe<{ url: string }>("POST", "/v1/account_links", {
+  const l = await stripe<{ url: string }>("POST", "/v2/core/account_links", {
     account,
-    type: "account_onboarding",
-    return_url: back,
-    refresh_url: back,
-    collection_options: { fields: "eventually_due" },
+    use_case: {
+      type: "account_onboarding",
+      account_onboarding: { return_url: back, refresh_url: back, collection_options: { fields: "eventually_due" } },
+    },
   }, { live, idempotencyKey: `form:${account}:${crypto.randomUUID()}` });
   return l.url;
 }
@@ -540,7 +561,7 @@ async function admin(req: Request): Promise<Response> {
 }
 
 async function createAccount(m: Obj, p: Obj, live: boolean): Promise<unknown> {
-  const a = await stripe<{ id: string }>("POST", "/v1/accounts", accountRequest(m, p), { live, idempotencyKey: `account:${m.id}:${(await hmacHex(String(m.id), JSON.stringify(accountRequest(m, p)))).slice(0, 12)}` });
+  const a = await stripe<{ id: string }>("POST", "/v2/core/accounts", accountRequest(m, p), { live, idempotencyKey: `account:${m.id}:${(await hmacHex(String(m.id), JSON.stringify(accountRequest(m, p)))).slice(0, 12)}` });
   await rpc("pay_merchant_account", { p_id: m.id, p_account_id: a.id });
   return await syncAccount(a.id, live);
 }

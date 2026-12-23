@@ -1,4 +1,4 @@
-// Stripe over plain HTTPS: form encoding, the connected-account header, idempotency keys and webhook
+// Stripe over plain HTTPS: form encoding (/v1) or JSON (/v2), the connected-account header, idempotency keys and webhook
 // signatures. Nothing here knows about orders or apps. Keys come from Edge Function secrets:
 //   STRIPE_TEST_KEY / STRIPE_LIVE_KEY                        restricted keys (rk_test_… / rk_live_…)
 //   STRIPE_TEST_WEBHOOK_SECRET / STRIPE_LIVE_WEBHOOK_SECRET  whsec_…
@@ -46,6 +46,15 @@ export function formEncode(o: Record<string, unknown>): string {
   return out.join("&");
 }
 
+/** The same object without its empty values, and without objects that end up empty. */
+export function compact(v: unknown): unknown {
+  if (v === undefined || v === null || v === "") return undefined;
+  if (Array.isArray(v)) return v.map(compact).filter((x) => x !== undefined);
+  if (typeof v !== "object") return v;
+  const o = Object.entries(v).map(([k, x]) => [k, compact(x)]).filter(([, x]) => x !== undefined);
+  return o.length ? Object.fromEntries(o) : undefined;
+}
+
 export type StripeCall = { live: boolean; account?: string | null; idempotencyKey?: string };
 
 /**
@@ -54,14 +63,15 @@ export type StripeCall = { live: boolean; account?: string | null; idempotencyKe
  */
 export async function stripe<T = Record<string, unknown>>(method: "GET" | "POST", path: string, params: Record<string, unknown>, c: StripeCall): Promise<T> {
   const base = env("STRIPE_API_BASE") || "https://api.stripe.com";
-  const form = formEncode(params);
+  const v2 = path.startsWith("/v2/");
+  const form = v2 && method === "POST" ? JSON.stringify(compact(params) ?? {}) : formEncode(params);
   const headers: Record<string, string> = { authorization: `Bearer ${stripeKey(c.live)}`, "stripe-version": STRIPE_VERSION };
   if (c.account) headers["stripe-account"] = c.account;
   let url = `${base}${path}`;
   const init: RequestInit = { headers };
   if (method === "POST") {
     if (!c.idempotencyKey) throw new Error("Stripe writes need an idempotency key.");
-    headers["content-type"] = "application/x-www-form-urlencoded";
+    headers["content-type"] = v2 ? "application/json" : "application/x-www-form-urlencoded";
     headers["idempotency-key"] = c.idempotencyKey;
     init.method = "POST";
     init.body = form;
