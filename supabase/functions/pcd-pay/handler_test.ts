@@ -1,7 +1,7 @@
 import { assertEquals } from "jsr:@std/assert@1";
 import type { Payment } from "../_shared/pay_client.ts";
 import { prepareToastOrder } from "../_shared/toast_order.ts";
-import { comparePrices, verdict } from "./handler.ts";
+import { comparePrices, handler, verdict } from "./handler.ts";
 
 const p = (x: Partial<Payment>): Payment => ({ payment_id: "pay_1", status: "waiting", pay_url: null, restaurant: "r", amount: 1000, currency: "usd", reference: "cs_1", mode: "test", refunded_amount: 0, ...x });
 
@@ -33,4 +33,11 @@ Deno.test("money taken outside Toast always goes on the check, whatever the Toas
   const pays = (r: ReturnType<typeof run>) => (r.ok ? (r.body.checks as { payments?: { amount: number; tipAmount: number }[] }[])[0].payments : null);
   assertEquals(pays(run(false)), undefined);
   assertEquals([pays(run(true))![0].amount, pays(run(true))![0].tipAmount], [10, 2]);
+});
+
+Deno.test("a browser may send every header the web app sends", async () => {
+  const r = await handler(new Request("https://x.test/pcd-pay", { method: "OPTIONS" }));
+  const allowed = r.headers.get("access-control-allow-headers")!.split(",").map((h) => h.trim());
+  // supabase_flutter's own headers, and x-brand-id from packages/api_contracts/lib/src/config.dart
+  for (const h of ["authorization", "apikey", "content-type", "x-client-info", "x-brand-id"]) assertEquals(allowed.includes(h), true, h);
 });

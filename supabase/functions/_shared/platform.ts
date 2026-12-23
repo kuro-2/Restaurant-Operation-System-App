@@ -14,7 +14,8 @@ import { type FetchOptions, httpFetch } from "./http.ts";
 
 export const cors = {
   "access-control-allow-origin": "*",
-  "access-control-allow-headers": "authorization, x-client-info, apikey, content-type, x-internal-token",
+  // every header the apps send: a browser blocks the whole call if one is missing (x-brand-id: api_contracts/config.dart)
+  "access-control-allow-headers": "authorization, x-client-info, apikey, content-type, x-brand-id, x-internal-token",
   "access-control-allow-methods": "POST, OPTIONS",
 };
 
