@@ -425,6 +425,14 @@ const rf = await refundCall(300);
 ok(rf.refund_method === "PAY_API" && rf.psp_refund_status === "PENDING", "a refund in PCD Kitchen goes to the card by itself");
 await drain();
 ok((await sql(`select psp_refund_status from order_refunds_and_disputes where id = '${rf.id}'`)) === "SUCCEEDED" && refundsOf(sx.payment_intent)[0].amount === 300, "Stripe refunds it and PCD Kitchen says so");
+// a dispute, and how it ended, both reach PCD
+const disputeSays = async (type: string, status: string) => {
+  await stripeSends(type, m1.provider_account_id, { id: "dp_pcd", payment_intent: sx.payment_intent, status, reason: "fraudulent", amount: 300 });
+  await drain();
+  return await sql<string>("select string_agg(ok::text || ':' || summary, '|' order by created_at desc) from integration_runs where kind = 'DISPUTE'");
+};
+ok(/^false:A guest disputes/.test(await disputeSays("charge.dispute.created", "needs_response")), "PCD hears about a dispute");
+ok(/^true:.*keeps the money/.test(await disputeSays("charge.dispute.closed", "won")), "PCD hears that the dispute was won");
 stripe.refundStatus = "pending";
 const rf2 = await refundCall(200);
 await drain();

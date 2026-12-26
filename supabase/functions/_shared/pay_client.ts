@@ -22,6 +22,8 @@ export type Payment = {
   card?: { brand?: string; last4?: string; label?: string } | null;
   metadata?: Record<string, unknown>;
   refunds?: PayRefund[];
+  /** set once the guest has disputed the payment; status ends as won, lost, warning_closed or prevented */
+  dispute?: { status?: string; reason?: string; amount?: number; due_by?: string | null } | null;
 };
 export type PaymentRequest = {
   restaurant: string;

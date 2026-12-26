@@ -278,7 +278,14 @@ async function update(req: Request): Promise<Response> {
   const res = await apply(row, u.payment);
   await applyRefunds(row, u.payment);
   if (u.type === "payment.disputed") {
-    await report(row.brand_id, row.store_id, "PAYMENTS", "DISPUTE", false, `A guest disputes the payment on checkout ${row.session_ref} with their bank. The payments team answers it in Stripe.`, { session_ref: row.session_ref, payment_id: u.payment.payment_id });
+    const end = str(u.payment.dispute?.status);
+    const kept = ["won", "warning_closed", "prevented"].includes(end);
+    const text = kept
+      ? `The dispute on checkout ${row.session_ref} is closed and the restaurant keeps the money.`
+      : end === "lost"
+      ? `The dispute on checkout ${row.session_ref} was lost. The guest keeps the money.`
+      : `A guest disputes the payment on checkout ${row.session_ref} with their bank. The payments team answers it in Stripe.`;
+    await report(row.brand_id, row.store_id, "PAYMENTS", "DISPUTE", kept, text, { session_ref: row.session_ref, payment_id: u.payment.payment_id });
   }
   return json(200, { ok: true, state: res.state });
 }
