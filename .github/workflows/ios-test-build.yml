@@ -1,0 +1,36 @@
+# Unsigned iPhone build of the guest app, for installing on your own phone with a free Apple ID.
+# Runs only when started by hand (Actions > iPhone test build > Run workflow). No secrets are used.
+name: iPhone test build
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ipa:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Flutter
+        run: |
+          git clone --quiet --depth 1 --branch 3.50.2 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Packages
+        run: flutter --version && flutter pub get --enforce-lockfile
+      - name: Build without signing
+        working-directory: apps/customer_mobile
+        run: flutter build ios --release --no-codesign
+      - name: Pack the IPA
+        working-directory: apps/customer_mobile/build/ios/iphoneos
+        run: |
+          mkdir Payload && cp -R Runner.app Payload/
+          zip -qry PCD-iphone.ipa Payload
+          ls -lh PCD-iphone.ipa && lipo -archs Runner.app/Runner
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PCD-iphone
+          path: apps/customer_mobile/build/ios/iphoneos/PCD-iphone.ipa
+          if-no-files-found: error
+          retention-days: 7
