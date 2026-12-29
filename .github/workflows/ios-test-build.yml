@@ -3,11 +3,17 @@
 name: iPhone test build
 on:
   workflow_dispatch:
+    inputs:
+      mac:
+        description: Which GitHub Mac to use (try another if one is busy)
+        type: choice
+        options: [macos-latest, macos-26, macos-15, macos-15-intel]
+        default: macos-latest
 permissions:
   contents: read
 jobs:
   ipa:
-    runs-on: macos-latest
+    runs-on: ${{ inputs.mac }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
